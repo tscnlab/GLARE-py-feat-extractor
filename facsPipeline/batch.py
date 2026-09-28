@@ -28,6 +28,10 @@ def _isVideo(path):
     return path.is_file() and path.suffix.lower() in videoExtensions
 
 
+def _isHidden(path, dataFolder):
+    return any(part.startswith(".") for part in path.relative_to(dataFolder).parts)
+
+
 def discoverParticipantVideos(dataFolder, recursive=False):
     dataFolder = Path(dataFolder).resolve()
     if not dataFolder.is_dir():
@@ -35,7 +39,11 @@ def discoverParticipantVideos(dataFolder, recursive=False):
 
     paths = dataFolder.rglob("*") if recursive else dataFolder.iterdir()
     videos = sorted(
-        (path for path in paths if _isVideo(path)),
+        (
+            path
+            for path in paths
+            if not _isHidden(path, dataFolder) and _isVideo(path)
+        ),
         key=lambda path: str(path).casefold(),
     )
     if not videos:

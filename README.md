@@ -29,7 +29,8 @@ dependencies.
 
 Each participant must have exactly one supported video. Supported extensions
 are `.avi`, `.m4v`, `.mkv`, `.mov`, `.mp4`, `.mpeg`, `.mpg`, `.webm`, and
-`.wmv` (case-insensitive).
+`.wmv` (case-insensitive). Hidden files and files inside hidden directories are
+ignored, including macOS `._` metadata sidecars.
 
 For one participant, point `--data-folder` directly at that participant folder:
 

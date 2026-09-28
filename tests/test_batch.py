@@ -20,6 +20,34 @@ class ParticipantDiscoveryTests(unittest.TestCase):
             self.assertEqual(discovered[0].participantId, "300")
             self.assertEqual(discovered[0].videoPath, video.resolve())
 
+    def test_ignores_hidden_video_sidecars(self):
+        with tempfile.TemporaryDirectory() as temporaryDirectory:
+            participantFolder = Path(temporaryDirectory) / "300"
+            participantFolder.mkdir()
+            video = participantFolder / "recording.avi"
+            video.touch()
+            (participantFolder / "._recording.avi").touch()
+
+            discovered = discoverParticipantVideos(participantFolder)
+
+            self.assertEqual(len(discovered), 1)
+            self.assertEqual(discovered[0].videoPath, video.resolve())
+
+    def test_recursive_discovery_ignores_hidden_directories(self):
+        with tempfile.TemporaryDirectory() as temporaryDirectory:
+            dataFolder = Path(temporaryDirectory) / "data"
+            video = dataFolder / "300" / "recording.avi"
+            hiddenVideo = dataFolder / ".archive" / "old.avi"
+            video.parent.mkdir(parents=True)
+            hiddenVideo.parent.mkdir(parents=True)
+            video.touch()
+            hiddenVideo.touch()
+
+            discovered = discoverParticipantVideos(dataFolder, recursive=True)
+
+            self.assertEqual(len(discovered), 1)
+            self.assertEqual(discovered[0].participantId, "300")
+
     def test_recursive_discovery_uses_first_folder_as_participant(self):
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             dataFolder = Path(temporaryDirectory) / "data"
