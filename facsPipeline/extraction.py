@@ -4,8 +4,6 @@ import math
 import sys
 from pathlib import Path
 
-import cv2
-
 from facsPipeline import __version__
 from facsPipeline.bundle import (
     actionUnitsFile,
@@ -22,23 +20,23 @@ from facsPipeline.bundle import (
 
 
 def videoMetadata(path):
-    video = cv2.VideoCapture(str(path))
-    if not video.isOpened():
-        raise ValueError(f"Could not open video: {path}")
+    from feat.utils.io import decode_video
 
-    fps = video.get(cv2.CAP_PROP_FPS)
-    frameCount = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
-    frameWidth = int(video.get(cv2.CAP_PROP_FRAME_WIDTH))
-    frameHeight = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
-    video.release()
+    try:
+        metadata = decode_video(str(path)).metadata
+    except Exception as exception:
+        raise ValueError(f"Could not open video: {path}") from exception
 
-    fps = fps if fps > 0 else None
+    fps = float(metadata.average_fps) if metadata.average_fps else None
+    frameCount = int(metadata.num_frames) if metadata.num_frames else None
+    frameWidth = int(metadata.width) if metadata.width else None
+    frameHeight = int(metadata.height) if metadata.height else None
     return {
         "fps": fps,
-        "frame_count": frameCount if frameCount > 0 else None,
-        "frame_width": frameWidth if frameWidth > 0 else None,
-        "frame_height": frameHeight if frameHeight > 0 else None,
-        "duration_s": frameCount / fps if frameCount > 0 and fps else None,
+        "frame_count": frameCount,
+        "frame_width": frameWidth,
+        "frame_height": frameHeight,
+        "duration_s": frameCount / fps if frameCount and fps else None,
         "time_source": "frame_index_divided_by_container_fps",
     }
 
@@ -214,7 +212,8 @@ def extractBundle(
         "extractor_version": __version__,
         "pyfeat_version": packageVersion("py-feat"),
         "torch_version": packageVersion("torch"),
-        "opencv_version": packageVersion("opencv-python"),
+        "opencv_version": None,
+        "torchcodec_version": packageVersion("torchcodec"),
         "detector": detectorName,
         "model_id": "face_multitask_v2" if detectorName == "v2" else "xgb",
         "au_measurement": "model_score",

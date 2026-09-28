@@ -25,6 +25,15 @@ The first detector run can download Py-Feat model weights. PyTorch selects the
 supported CPU, CUDA, or MPS runtime for the current platform from the locked
 dependencies.
 
+On macOS, TorchCodec needs the Homebrew FFmpeg library folder available when
+Python starts. The runner detects Homebrew FFmpeg and restarts itself once with
+the required `DYLD_FALLBACK_LIBRARY_PATH`; no shell configuration is normally
+needed. If FFmpeg is not installed, install it before extracting video:
+
+```bash
+brew install ffmpeg
+```
+
 ## Input layout
 
 Each participant must have exactly one supported video. Supported extensions

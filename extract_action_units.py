@@ -1,5 +1,7 @@
 import argparse
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -8,6 +10,42 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from facsPipeline.batch import extractDataFolder
+
+
+def _homebrewFfmpegLibraryFolder():
+    candidates = []
+    ffmpegExecutable = shutil.which("ffmpeg")
+    if ffmpegExecutable:
+        candidates.append(Path(ffmpegExecutable).resolve().parent.parent / "lib")
+    candidates.extend(
+        [
+            Path("/opt/homebrew/opt/ffmpeg/lib"),
+            Path("/usr/local/opt/ffmpeg/lib"),
+        ]
+    )
+    return next((path for path in candidates if path.is_dir()), None)
+
+
+def _configureMacosFfmpegLibraries():
+    marker = "_PY_FEAT_EXTRACTOR_FFMPEG_CONFIGURED"
+    if sys.platform != "darwin" or os.environ.get(marker) == "1":
+        return False
+
+    libraryFolder = _homebrewFfmpegLibraryFolder()
+    if libraryFolder is None:
+        return False
+
+    environment = os.environ.copy()
+    fallbackPaths = environment.get("DYLD_FALLBACK_LIBRARY_PATH", "").split(
+        os.pathsep
+    )
+    libraryPath = str(libraryFolder)
+    environment["DYLD_FALLBACK_LIBRARY_PATH"] = os.pathsep.join(
+        [libraryPath, *(path for path in fallbackPaths if path and path != libraryPath)]
+    )
+    environment[marker] = "1"
+    os.execve(sys.executable, [sys.executable, *sys.argv], environment)
+    return True
 
 
 def buildParser():
@@ -76,4 +114,5 @@ def main(arguments=None):
 
 
 if __name__ == "__main__":
+    _configureMacosFfmpegLibraries()
     main()
