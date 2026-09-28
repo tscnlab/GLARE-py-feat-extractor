@@ -1,0 +1,238 @@
+import importlib.metadata
+import json
+import math
+import sys
+from pathlib import Path
+
+import cv2
+
+from facsPipeline import __version__
+from facsPipeline.bundle import (
+    actionUnitsFile,
+    buildQc,
+    exportSchemaVersion,
+    manifestFile,
+    normalizePredictions,
+    qcFile,
+    sha256File,
+    utcNow,
+    writeCsvAtomic,
+    writeJsonAtomic,
+)
+
+
+def videoMetadata(path):
+    video = cv2.VideoCapture(str(path))
+    if not video.isOpened():
+        raise ValueError(f"Could not open video: {path}")
+
+    fps = video.get(cv2.CAP_PROP_FPS)
+    frameCount = int(video.get(cv2.CAP_PROP_FRAME_COUNT))
+    frameWidth = int(video.get(cv2.CAP_PROP_FRAME_WIDTH))
+    frameHeight = int(video.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    video.release()
+
+    fps = fps if fps > 0 else None
+    return {
+        "fps": fps,
+        "frame_count": frameCount if frameCount > 0 else None,
+        "frame_width": frameWidth if frameWidth > 0 else None,
+        "frame_height": frameHeight if frameHeight > 0 else None,
+        "duration_s": frameCount / fps if frameCount > 0 and fps else None,
+        "time_source": "frame_index_divided_by_container_fps",
+    }
+
+
+def packageVersion(packageName):
+    try:
+        return importlib.metadata.version(packageName)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def matchingExport(outputFolder, inputHash, extractionConfig):
+    files = [manifestFile, actionUnitsFile, qcFile]
+    if not all((outputFolder / file).is_file() for file in files):
+        return None
+
+    try:
+        manifest = json.loads((outputFolder / manifestFile).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    if (
+        manifest.get("export_schema_version") == exportSchemaVersion
+        and manifest.get("extractor_version") == __version__
+        and manifest.get("input_video_sha256") == inputHash
+        and manifest.get("extraction_config") == extractionConfig
+    ):
+        return manifest
+    return None
+
+
+def _loadTestFrames(inputVideo, metadata, testDurationSeconds, frameStep):
+    if metadata["fps"] is None:
+        raise ValueError(
+            f"Cannot apply a duration limit because the video FPS is unavailable: {inputVideo}"
+        )
+
+    requestedFrameCount = max(1, math.ceil(testDurationSeconds * metadata["fps"]))
+    if metadata["frame_count"] is not None:
+        requestedFrameCount = min(requestedFrameCount, metadata["frame_count"])
+
+    from feat.utils.io import decode_video
+
+    decodedFrames = decode_video(str(inputVideo))[:requestedFrameCount]
+    analyzedFrameCount = len(decodedFrames)
+    if analyzedFrameCount == 0:
+        raise ValueError(f"No frames could be decoded from video: {inputVideo}")
+    return decodedFrames[::frameStep], analyzedFrameCount
+
+
+def _analyzedMetadata(sourceMetadata, analyzedFrameCount):
+    metadata = sourceMetadata.copy()
+    metadata["frame_count"] = analyzedFrameCount
+    metadata["duration_s"] = (
+        analyzedFrameCount / metadata["fps"] if metadata["fps"] else None
+    )
+    return metadata
+
+
+def extractBundle(
+    inputVideo,
+    outputFolder,
+    detectorName="v2",
+    device="auto",
+    frameStep=1,
+    batchSize=8,
+    faceDetectionThreshold=0.95,
+    progress=True,
+    overwrite=False,
+    testDurationSeconds=None,
+    detectorProvider=None,
+):
+    inputVideo = Path(inputVideo).resolve()
+    outputFolder = Path(outputFolder).resolve()
+
+    if not inputVideo.is_file():
+        raise FileNotFoundError(f"Input video not found: {inputVideo}")
+    if frameStep < 1 or batchSize < 1:
+        raise ValueError("frameStep and batchSize must be at least 1")
+    if detectorName not in ("v1", "v2"):
+        raise ValueError("detectorName must be v1 or v2")
+    if not 0 <= faceDetectionThreshold <= 1:
+        raise ValueError("faceDetectionThreshold must be between 0 and 1")
+    if testDurationSeconds is not None and testDurationSeconds <= 0:
+        raise ValueError("testDurationSeconds must be greater than 0")
+
+    extractionConfig = {
+        "detector": detectorName,
+        "device": device,
+        "frame_step": frameStep,
+        "batch_size": batchSize,
+        "face_detection_threshold": faceDetectionThreshold,
+        "progress": progress,
+        "test_duration_seconds": testDurationSeconds,
+        "contract_version": exportSchemaVersion,
+    }
+    sourceMetadata = videoMetadata(inputVideo)
+    inputHash = sha256File(inputVideo)
+    manifest = matchingExport(outputFolder, inputHash, extractionConfig)
+    if manifest and not overwrite:
+        manifest["reused"] = True
+        return manifest
+
+    outputFiles = [manifestFile, actionUnitsFile, qcFile]
+    if not overwrite and any((outputFolder / file).exists() for file in outputFiles):
+        raise FileExistsError(
+            f"Output exists but does not match this extraction: {outputFolder}. "
+            "Use overwrite=True to replace it."
+        )
+
+    from facsPipeline.detectors import createDetector, resolveDevice
+
+    resolvedDevice = resolveDevice(device)
+    if detectorProvider is None:
+        if progress:
+            print(
+                f"Loading Py-Feat detector {detectorName} on {resolvedDevice}, "
+                f"batch size: {batchSize}",
+                file=sys.stderr,
+                flush=True,
+            )
+        detector = createDetector(
+            detectorName,
+            resolvedDevice,
+            faceDetectionThreshold,
+            announce=False,
+        )
+    else:
+        detector = detectorProvider()
+
+    detectionArguments = {
+        "batch_size": batchSize,
+        "face_detection_threshold": faceDetectionThreshold,
+        "progress_bar": progress,
+    }
+    if testDurationSeconds is None:
+        detectionArguments["data_type"] = "video"
+        if frameStep > 1:
+            detectionArguments["skip_frames"] = frameStep
+        predictions = detector.detect(str(inputVideo), **detectionArguments)
+        analyzedMetadata = sourceMetadata
+    else:
+        frames, analyzedFrameCount = _loadTestFrames(
+            inputVideo,
+            sourceMetadata,
+            testDurationSeconds,
+            frameStep,
+        )
+        detectionArguments["data_type"] = "tensor"
+        predictions = detector.detect(frames, **detectionArguments)
+        predictions = predictions.copy()
+        if len(predictions) and "frame" in predictions.columns:
+            predictions["frame"] = predictions["frame"] * frameStep
+        analyzedMetadata = _analyzedMetadata(sourceMetadata, analyzedFrameCount)
+
+    actionUnits = normalizePredictions(
+        predictions,
+        analyzedMetadata["frame_count"],
+        frameStep,
+        analyzedMetadata["fps"],
+    )
+    qc = buildQc(actionUnits)
+
+    outputFolder.mkdir(parents=True, exist_ok=True)
+    (outputFolder / manifestFile).unlink(missing_ok=True)
+    writeCsvAtomic(actionUnits, outputFolder / actionUnitsFile)
+    writeJsonAtomic(qc, outputFolder / qcFile)
+
+    manifest = {
+        "export_schema_version": exportSchemaVersion,
+        "export_id": f"pyfeat-{detectorName}",
+        "extractor": "py-feat-extractor",
+        "extractor_version": __version__,
+        "pyfeat_version": packageVersion("py-feat"),
+        "torch_version": packageVersion("torch"),
+        "opencv_version": packageVersion("opencv-python"),
+        "detector": detectorName,
+        "model_id": "face_multitask_v2" if detectorName == "v2" else "xgb",
+        "au_measurement": "model_score",
+        "au_range": [0.0, 1.0],
+        "au_columns": [
+            column for column in actionUnits.columns if column.startswith("au")
+        ],
+        "face_selection_policy": "highest_confidence_per_frame",
+        "input_video_sha256": inputHash,
+        "source_video": sourceMetadata,
+        "video": analyzedMetadata,
+        "extraction_config": extractionConfig,
+        "action_units_file": actionUnitsFile,
+        "action_units_sha256": sha256File(outputFolder / actionUnitsFile),
+        "qc_file": qcFile,
+        "qc_sha256": sha256File(outputFolder / qcFile),
+        "generated_at": utcNow(),
+        "reused": False,
+    }
+    writeJsonAtomic(manifest, outputFolder / manifestFile)
+    return manifest

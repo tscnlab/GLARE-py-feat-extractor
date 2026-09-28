@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "py-feat-extractor"
+dynamic = ["version"]
+description = "Versioned facial Action Unit extraction with Py-Feat v1 and v2"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "opencv-python>=4.10,<6",
+  "pandas>=2.2,<4",
+  "py-feat>=2.0,<2.1",
+  "torch>=2.6,<3",
+  "torchvision>=0.21,<1",
+]
+
+[tool.setuptools.packages.find]
+include = ["facsPipeline*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "facsPipeline.__version__"}
