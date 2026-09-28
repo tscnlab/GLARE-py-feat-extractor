@@ -7,20 +7,23 @@ from `facial-action-unit-extractor` and adds participant-folder batch handling.
 There is deliberately no installed command-line executable. Run the Python
 script directly.
 
-## Installation
+## Installation with uv
 
-Python 3.11 or newer is required. Create and activate an environment, then
-install the project:
+Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) are required. Create
+the project environment and install the exact dependency versions recorded in
+`uv.lock`:
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
+uv sync --locked
 ```
 
-The first detector run can download Py-Feat model weights. For an NVIDIA setup,
-install the CUDA-compatible PyTorch build appropriate for the machine before
-installing this project.
+`pyproject.toml` is the dependency source of truth and `uv.lock` is committed
+for reproducible installs. Use `uv add <package>` and `uv remove <package>` when
+changing dependencies, followed by `uv lock --locked` before committing.
+
+The first detector run can download Py-Feat model weights. PyTorch selects the
+supported CPU, CUDA, or MPS runtime for the current platform from the locked
+dependencies.
 
 ## Input layout
 
@@ -37,7 +40,7 @@ data/
 ```
 
 ```bash
-python extract_action_units.py \
+uv run --locked python extract_action_units.py \
   --data-folder data/300 \
   --output-folder exports
 ```
@@ -54,7 +57,7 @@ data/
 ```
 
 ```bash
-python extract_action_units.py \
+uv run --locked python extract_action_units.py \
   --data-folder data \
   --output-folder exports \
   --recursive
@@ -71,13 +74,13 @@ Both detector versions run by default. Restrict a run with `--detectors`:
 
 ```bash
 # Py-Feat v1 only
-python extract_action_units.py \
+uv run --locked python extract_action_units.py \
   --data-folder data/300 \
   --output-folder exports \
   --detectors v1
 
 # Explicitly run both (also the default)
-python extract_action_units.py \
+uv run --locked python extract_action_units.py \
   --data-folder data \
   --output-folder exports \
   --recursive \
@@ -110,7 +113,7 @@ version, schema, and extraction settings match. A conflicting export raises an
 error. Pass `--overwrite` to replace it:
 
 ```bash
-python extract_action_units.py \
+uv run --locked python extract_action_units.py \
   --data-folder data/300 \
   --output-folder exports \
   --overwrite
@@ -123,7 +126,7 @@ is useful for checking installation, devices, folder discovery, and output
 before committing to a full run:
 
 ```bash
-python extract_action_units.py \
+uv run --locked python extract_action_units.py \
   --data-folder data/300 \
   --output-folder test-exports \
   --test-duration-seconds 5 \
@@ -147,7 +150,7 @@ participates in export reuse checks.
 List the script's complete arguments with:
 
 ```bash
-python extract_action_units.py --help
+uv run --locked python extract_action_units.py --help
 ```
 
 The batch API is also importable for Python workflows:
@@ -170,5 +173,5 @@ results = extractDataFolder(
 The discovery and orchestration tests use only the Python standard library:
 
 ```bash
-python -m unittest discover -s tests -v
+uv run --locked python -m unittest discover -s tests -v
 ```

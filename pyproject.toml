@@ -9,11 +9,11 @@ description = "Versioned facial Action Unit extraction with Py-Feat v1 and v2"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-  "opencv-python>=4.10,<6",
-  "pandas>=2.2,<4",
-  "py-feat>=2.0,<2.1",
-  "torch>=2.6,<3",
-  "torchvision>=0.21,<1",
+  "opencv-python==5.0.0.93",
+  "pandas==3.0.3",
+  "py-feat==2.0.3",
+  "torch==2.13.0",
+  "torchvision==0.28.0",
 ]
 
 [tool.setuptools.packages.find]
