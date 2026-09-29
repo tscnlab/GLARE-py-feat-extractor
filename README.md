@@ -174,15 +174,15 @@ uv run --locked python extract_action_units.py --data-folder "data" --output-fol
 ```
 
 The guard runs before model loading and refuses an uncommitted, untagged, or
-unlocked checkout. To prepare release 0.3.0 after committing and testing it:
+unlocked checkout. To prepare release 0.1.0 after committing and testing it:
 
 ```bash
-git tag -a v0.3.0 -m "GLARE-py-feat-extractor 0.3.0"
+git tag -a v0.1.0 -m "GLARE-py-feat-extractor 0.1.0"
 ```
 
 The tag must point at the same commit as `HEAD`. Publish that tag with the
 repository or create the corresponding GitHub release. A verified manifest
-then contains `release_id: "v0.3.0"`, `is_release: true`, the full commit hash,
+then contains `release_id: "v0.1.0"`, `is_release: true`, the full commit hash,
 and the lockfile hash. Keep `manifest.json` with every exported dataset.
 
 ## Performance and memory
