@@ -8,7 +8,7 @@ research workflows.
 ## Requirements
 
 - macOS, Linux, or Windows
-- [uv](https://docs.astral.sh/uv/)
+- [uv](https://docs.astral.sh/uv/) 0.12.20 through 0.12.x
 - FFmpeg, including shared libraries, available to the system
 - Internet access during the first installation and first detector run
 
