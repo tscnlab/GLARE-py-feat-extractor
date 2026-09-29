@@ -21,6 +21,7 @@ class ScriptArgumentTests(unittest.TestCase):
         self.assertEqual(tuple(args.detectors), ("v1", "v2"))
         self.assertFalse(args.recursive)
         self.assertFalse(args.overwrite)
+        self.assertFalse(args.require_release)
         self.assertIsNone(args.test_duration_seconds)
 
     def test_allows_one_detector_and_test_duration(self):
@@ -36,12 +37,14 @@ class ScriptArgumentTests(unittest.TestCase):
                 "--test-duration-seconds",
                 "2.5",
                 "--overwrite",
+                "--require-release",
             ]
         )
 
         self.assertEqual(args.detectors, ["v1"])
         self.assertTrue(args.recursive)
         self.assertTrue(args.overwrite)
+        self.assertTrue(args.require_release)
         self.assertEqual(args.test_duration_seconds, 2.5)
 
 

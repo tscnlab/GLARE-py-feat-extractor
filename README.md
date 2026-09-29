@@ -127,6 +127,8 @@ visible without loading the full CSV.
 `manifest.json` records:
 
 - the source-video and output SHA-256 hashes;
+- the extractor version, exact Git commit and tags, clean/dirty source
+  fingerprint, and `uv.lock` SHA-256 hash;
 - requested and resolved compute devices;
 - detector, package, FFmpeg, Python, operating-system, and architecture versions;
 - source and analyzed video metadata;
@@ -156,7 +158,32 @@ uv run --locked python extract_action_units.py --data-folder "data/300" --output
 ```
 
 The requested duration is recorded in `manifest.json`, so a test export cannot
-be mistaken for a full extraction.
+be mistaken for a full extraction. To keep this check quick on large or remote
+videos, short runs record the source file size and modification time but do not
+hash the entire source. Full extractions always record its full SHA-256 hash.
+
+## Verified final extractions
+
+Every export records an `extractor_release` block. It is sufficient to identify
+the exact commit even during development, including a fingerprint of uncommitted
+changes. For final research exports, use a clean, version-tagged checkout and
+enable the release guard:
+
+```bash
+uv run --locked python extract_action_units.py --data-folder "data" --output-folder "exports" --recursive --require-release
+```
+
+The guard runs before model loading and refuses an uncommitted, untagged, or
+unlocked checkout. To prepare release 0.3.0 after committing and testing it:
+
+```bash
+git tag -a v0.3.0 -m "GLARE-py-feat-extractor 0.3.0"
+```
+
+The tag must point at the same commit as `HEAD`. Publish that tag with the
+repository or create the corresponding GitHub release. A verified manifest
+then contains `release_id: "v0.3.0"`, `is_release: true`, the full commit hash,
+and the lockfile hash. Keep `manifest.json` with every exported dataset.
 
 ## Performance and memory
 
@@ -206,6 +233,7 @@ results = extractDataFolder(
     device="auto",
     overwrite=False,
     testDurationSeconds=None,
+    requireRelease=True,
 )
 ```
 

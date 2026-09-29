@@ -13,7 +13,7 @@ import pandas as pd
 from facsPipeline.constants import auColumns
 
 
-exportSchemaVersion = "1.2.0"
+exportSchemaVersion = "1.3.0"
 actionUnitsFile = "action_units.csv"
 qcFile = "qc.json"
 manifestFile = "manifest.json"

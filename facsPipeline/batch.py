@@ -3,6 +3,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from facsPipeline.bundle import sha256File
+from facsPipeline.provenance import (
+    getExtractorProvenance,
+    requireReleasedCheckout,
+)
+
 
 videoExtensions = frozenset(
     {
@@ -145,6 +151,7 @@ def extractDataFolder(
     progress=True,
     overwrite=False,
     testDurationSeconds=None,
+    requireRelease=False,
 ):
     if isinstance(detectors, str):
         detectors = (detectors,)
@@ -152,8 +159,13 @@ def extractDataFolder(
     if not detectors or any(detector not in ("v1", "v2") for detector in detectors):
         raise ValueError("detectors must contain v1, v2, or both")
 
+    extractorProvenance = getExtractorProvenance()
+    if requireRelease:
+        requireReleasedCheckout(extractorProvenance)
+
     participantVideos = discoverParticipantVideos(dataFolder, recursive=recursive)
     outputFolder = Path(outputFolder).resolve()
+    inputHashes = {}
     results = []
 
     for detectorName in detectors:
@@ -176,6 +188,13 @@ def extractDataFolder(
                     f"{detectorName}: {participantVideo.videoPath}",
                     flush=True,
                 )
+            inputHash = None
+            if testDurationSeconds is None:
+                if participantVideo.videoPath not in inputHashes:
+                    inputHashes[participantVideo.videoPath] = sha256File(
+                        participantVideo.videoPath
+                    )
+                inputHash = inputHashes[participantVideo.videoPath]
             manifest = _extractBundle(
                 inputVideo=participantVideo.videoPath,
                 outputFolder=participantOutput,
@@ -188,6 +207,8 @@ def extractDataFolder(
                 overwrite=overwrite,
                 testDurationSeconds=testDurationSeconds,
                 detectorProvider=detectorProvider,
+                inputVideoSha256=inputHash,
+                extractorProvenance=extractorProvenance,
             )
             results.append(
                 {

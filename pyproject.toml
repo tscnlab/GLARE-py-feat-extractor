@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glare-py-feat-extractor"
-version = "0.2.0"
+version = "0.3.0"
 description = "Versioned facial Action Unit extraction with Py-Feat v1 and v2"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"

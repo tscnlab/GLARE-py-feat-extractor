@@ -9,7 +9,7 @@ from facsPipeline.extraction import matchingExport
 
 
 class ExportIntegrityTests(unittest.TestCase):
-    def _writeBundle(self, outputFolder, inputHash, extractionConfig):
+    def _writeBundle(self, outputFolder, inputIdentity, extractionConfig):
         outputFolder.mkdir()
         actionUnits = outputFolder / "action_units.csv"
         qcFile = outputFolder / "qc.json"
@@ -18,7 +18,7 @@ class ExportIntegrityTests(unittest.TestCase):
         manifest = {
             "export_schema_version": exportSchemaVersion,
             "extractor_version": __version__,
-            "input_video_sha256": inputHash,
+            "input_video_identity": inputIdentity,
             "extraction_config": extractionConfig,
             "action_units_sha256": sha256File(actionUnits),
             "qc_sha256": sha256File(qcFile),
@@ -29,9 +29,10 @@ class ExportIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             output = Path(temporaryDirectory) / "output"
             config = {"detector": "v2"}
-            self._writeBundle(output, "input-hash", config)
+            identity = {"sha256": "input-hash"}
+            self._writeBundle(output, identity, config)
 
-            manifest = matchingExport(output, "input-hash", config)
+            manifest = matchingExport(output, identity, config)
 
             self.assertIsNotNone(manifest)
 
@@ -39,10 +40,11 @@ class ExportIntegrityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             output = Path(temporaryDirectory) / "output"
             config = {"detector": "v2"}
-            self._writeBundle(output, "input-hash", config)
+            identity = {"sha256": "input-hash"}
+            self._writeBundle(output, identity, config)
             (output / "action_units.csv").write_text("tampered")
 
-            manifest = matchingExport(output, "input-hash", config)
+            manifest = matchingExport(output, identity, config)
 
             self.assertIsNone(manifest)
 

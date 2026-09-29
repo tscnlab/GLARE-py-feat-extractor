@@ -19,6 +19,7 @@ from facsPipeline.bundle import (
     writeCsvAtomic,
     writeJsonAtomic,
 )
+from facsPipeline.provenance import getExtractorProvenance
 
 
 def videoMetadata(path):
@@ -50,7 +51,7 @@ def packageVersion(packageName):
         return None
 
 
-def matchingExport(outputFolder, inputHash, extractionConfig):
+def matchingExport(outputFolder, inputIdentity, extractionConfig):
     files = [manifestFile, actionUnitsFile, qcFile]
     if not all((outputFolder / file).is_file() for file in files):
         return None
@@ -66,7 +67,7 @@ def matchingExport(outputFolder, inputHash, extractionConfig):
     matches = (
         manifest.get("export_schema_version") == exportSchemaVersion
         and manifest.get("extractor_version") == __version__
-        and manifest.get("input_video_sha256") == inputHash
+        and manifest.get("input_video_identity") == inputIdentity
         and manifest.get("extraction_config") == extractionConfig
         and isinstance(qc.get("sampled_frame_count"), int)
     )
@@ -124,6 +125,8 @@ def extractBundle(
     overwrite=False,
     testDurationSeconds=None,
     detectorProvider=None,
+    inputVideoSha256=None,
+    extractorProvenance=None,
 ):
     inputVideo = Path(inputVideo).resolve()
     outputFolder = Path(outputFolder).resolve()
@@ -141,6 +144,8 @@ def extractBundle(
 
     from facsPipeline.detectors import createDetector, resolveDevice
 
+    if extractorProvenance is None:
+        extractorProvenance = getExtractorProvenance()
     resolvedDevice = resolveDevice(device)
     extractionConfig = {
         "detector": detectorName,
@@ -151,10 +156,23 @@ def extractBundle(
         "face_detection_threshold": faceDetectionThreshold,
         "test_duration_seconds": testDurationSeconds,
         "contract_version": exportSchemaVersion,
+        "extractor_release": extractorProvenance,
     }
     sourceMetadata = videoMetadata(inputVideo)
-    inputHash = sha256File(inputVideo)
-    manifest = matchingExport(outputFolder, inputHash, extractionConfig)
+    if inputVideoSha256 is None and testDurationSeconds is None:
+        inputVideoSha256 = sha256File(inputVideo)
+    inputStat = inputVideo.stat()
+    inputIdentity = {
+        "size_bytes": inputStat.st_size,
+        "modified_time_ns": inputStat.st_mtime_ns,
+        "sha256": inputVideoSha256,
+        "sha256_scope": (
+            "full_file"
+            if inputVideoSha256 is not None
+            else "not_computed_for_short_test"
+        ),
+    }
+    manifest = matchingExport(outputFolder, inputIdentity, extractionConfig)
     if manifest and not overwrite:
         manifest["reused"] = True
         return manifest
@@ -226,6 +244,7 @@ def extractBundle(
         "export_id": f"pyfeat-{detectorName}",
         "extractor": "glare-py-feat-extractor",
         "extractor_version": __version__,
+        "extractor_release": extractorProvenance,
         "pyfeat_version": packageVersion("py-feat"),
         "torch_version": packageVersion("torch"),
         "torchvision_version": packageVersion("torchvision"),
@@ -242,7 +261,8 @@ def extractBundle(
         ],
         "face_selection_policy": "highest_confidence_per_frame",
         "source_video_file": inputVideo.name,
-        "input_video_sha256": inputHash,
+        "input_video_sha256": inputVideoSha256,
+        "input_video_identity": inputIdentity,
         "source_video": sourceMetadata,
         "video": analyzedMetadata,
         "extraction_config": extractionConfig,

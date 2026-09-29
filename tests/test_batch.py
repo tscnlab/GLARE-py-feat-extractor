@@ -124,7 +124,43 @@ class BatchExtractionTests(unittest.TestCase):
                 ],
             )
             self.assertTrue(all(call["testDurationSeconds"] == 3 for call in calls))
+            self.assertTrue(all(call["inputVideoSha256"] is None for call in calls))
             self.assertEqual(len(results), 2)
+
+    def test_full_run_hashes_source_once_for_both_detectors(self):
+        with tempfile.TemporaryDirectory() as temporaryDirectory:
+            root = Path(temporaryDirectory)
+            participantFolder = root / "300"
+            participantFolder.mkdir()
+            (participantFolder / "recording.avi").write_bytes(b"video")
+
+            with (
+                patch(
+                    "facsPipeline.batch._extractBundle",
+                    return_value={"reused": False},
+                ) as extractBundle,
+                patch(
+                    "facsPipeline.batch._detectorProvider",
+                    return_value=lambda: object(),
+                ),
+                patch(
+                    "facsPipeline.batch.sha256File",
+                    return_value="source-hash",
+                ) as sha256,
+            ):
+                extractDataFolder(
+                    participantFolder,
+                    root / "exports",
+                    progress=False,
+                )
+
+            sha256.assert_called_once()
+            self.assertTrue(
+                all(
+                    call.kwargs["inputVideoSha256"] == "source-hash"
+                    for call in extractBundle.call_args_list
+                )
+            )
 
     def test_accepts_one_detector_as_a_string(self):
         with tempfile.TemporaryDirectory() as temporaryDirectory:
