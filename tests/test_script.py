@@ -3,7 +3,11 @@ from os import pathsep
 from pathlib import Path
 from unittest.mock import patch
 
-from extract_action_units import _configureMacosFfmpegLibraries, buildParser
+from extract_action_units import (
+    _configureMacosFfmpegLibraries,
+    _requireFfmpeg,
+    buildParser,
+)
 
 
 class ScriptArgumentTests(unittest.TestCase):
@@ -84,6 +88,13 @@ class MacosFfmpegTests(unittest.TestCase):
 
         self.assertFalse(restarted)
         execve.assert_not_called()
+
+
+class FfmpegPreflightTests(unittest.TestCase):
+    def test_reports_missing_ffmpeg_with_actionable_message(self):
+        with patch("extract_action_units.shutil.which", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "ffmpeg -version"):
+                _requireFfmpeg()
 
 
 if __name__ == "__main__":

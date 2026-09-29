@@ -1,3 +1,4 @@
+import stat
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +30,15 @@ def _isVideo(path):
 
 
 def _isHidden(path, dataFolder):
-    return any(part.startswith(".") for part in path.relative_to(dataFolder).parts)
+    current = dataFolder
+    for part in path.relative_to(dataFolder).parts:
+        current = current / part
+        if part.startswith("."):
+            return True
+        attributes = getattr(current.stat(), "st_file_attributes", 0)
+        if attributes & getattr(stat, "FILE_ATTRIBUTE_HIDDEN", 0):
+            return True
+    return False
 
 
 def discoverParticipantVideos(dataFolder, recursive=False):

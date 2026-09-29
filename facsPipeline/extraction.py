@@ -9,9 +9,11 @@ from facsPipeline.bundle import (
     actionUnitsFile,
     buildQc,
     exportSchemaVersion,
+    ffmpegVersion,
     manifestFile,
     normalizePredictions,
     qcFile,
+    runtimeMetadata,
     sha256File,
     utcNow,
     writeCsvAtomic,
@@ -55,17 +57,31 @@ def matchingExport(outputFolder, inputHash, extractionConfig):
 
     try:
         manifest = json.loads((outputFolder / manifestFile).read_text(encoding="utf-8"))
+        qc = json.loads((outputFolder / qcFile).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
+    if not isinstance(manifest, dict) or not isinstance(qc, dict):
+        return None
 
-    if (
+    matches = (
         manifest.get("export_schema_version") == exportSchemaVersion
         and manifest.get("extractor_version") == __version__
         and manifest.get("input_video_sha256") == inputHash
         and manifest.get("extraction_config") == extractionConfig
-    ):
-        return manifest
-    return None
+        and isinstance(qc.get("sampled_frame_count"), int)
+    )
+    if not matches:
+        return None
+    try:
+        if (
+            manifest.get("action_units_sha256")
+            != sha256File(outputFolder / actionUnitsFile)
+            or manifest.get("qc_sha256") != sha256File(outputFolder / qcFile)
+        ):
+            return None
+    except OSError:
+        return None
+    return manifest
 
 
 def _loadTestFrames(inputVideo, metadata, testDurationSeconds, frameStep):
@@ -123,13 +139,16 @@ def extractBundle(
     if testDurationSeconds is not None and testDurationSeconds <= 0:
         raise ValueError("testDurationSeconds must be greater than 0")
 
+    from facsPipeline.detectors import createDetector, resolveDevice
+
+    resolvedDevice = resolveDevice(device)
     extractionConfig = {
         "detector": detectorName,
-        "device": device,
+        "requested_device": device,
+        "device": resolvedDevice,
         "frame_step": frameStep,
         "batch_size": batchSize,
         "face_detection_threshold": faceDetectionThreshold,
-        "progress": progress,
         "test_duration_seconds": testDurationSeconds,
         "contract_version": exportSchemaVersion,
     }
@@ -147,9 +166,6 @@ def extractBundle(
             "Use overwrite=True to replace it."
         )
 
-    from facsPipeline.detectors import createDetector, resolveDevice
-
-    resolvedDevice = resolveDevice(device)
     if detectorProvider is None:
         if progress:
             print(
@@ -208,12 +224,15 @@ def extractBundle(
     manifest = {
         "export_schema_version": exportSchemaVersion,
         "export_id": f"pyfeat-{detectorName}",
-        "extractor": "py-feat-extractor",
+        "extractor": "glare-py-feat-extractor",
         "extractor_version": __version__,
         "pyfeat_version": packageVersion("py-feat"),
         "torch_version": packageVersion("torch"),
-        "opencv_version": None,
+        "torchvision_version": packageVersion("torchvision"),
+        "opencv_version": packageVersion("opencv-python"),
         "torchcodec_version": packageVersion("torchcodec"),
+        "runtime": runtimeMetadata(),
+        "ffmpeg_version": ffmpegVersion(),
         "detector": detectorName,
         "model_id": "face_multitask_v2" if detectorName == "v2" else "xgb",
         "au_measurement": "model_score",
@@ -222,6 +241,7 @@ def extractBundle(
             column for column in actionUnits.columns if column.startswith("au")
         ],
         "face_selection_policy": "highest_confidence_per_frame",
+        "source_video_file": inputVideo.name,
         "input_video_sha256": inputHash,
         "source_video": sourceMetadata,
         "video": analyzedMetadata,

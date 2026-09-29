@@ -1,7 +1,10 @@
 import hashlib
 import json
 import os
+import platform
 import re
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -10,7 +13,7 @@ import pandas as pd
 from facsPipeline.constants import auColumns
 
 
-exportSchemaVersion = "1.1.0"
+exportSchemaVersion = "1.2.0"
 actionUnitsFile = "action_units.csv"
 qcFile = "qc.json"
 manifestFile = "manifest.json"
@@ -41,6 +44,34 @@ def readManifest(outputFolder):
     if not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def runtimeMetadata():
+    return {
+        "python": platform.python_version(),
+        "system": platform.system(),
+        "release": platform.release(),
+        "machine": platform.machine(),
+    }
+
+
+def ffmpegVersion():
+    executable = shutil.which("ffmpeg")
+    if executable is None:
+        return None
+    try:
+        completed = subprocess.run(
+            [executable, "-version"],
+            check=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    output = completed.stdout.strip().splitlines()
+    return output[0] if completed.returncode == 0 and output else None
 
 
 def sha256File(path, chunkSize=1024 * 1024):

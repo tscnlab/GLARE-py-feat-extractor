@@ -12,6 +12,14 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from facsPipeline.batch import extractDataFolder
 
 
+def _requireFfmpeg():
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError(
+            "FFmpeg was not found on PATH. Install FFmpeg, open a new shell, "
+            "and confirm that `ffmpeg -version` works before extracting video."
+        )
+
+
 def _homebrewFfmpegLibraryFolder():
     candidates = []
     ffmpegExecutable = shutil.which("ffmpeg")
@@ -96,6 +104,7 @@ def buildParser():
 
 def main(arguments=None):
     args = buildParser().parse_args(arguments)
+    _requireFfmpeg()
     results = extractDataFolder(
         dataFolder=args.data_folder,
         outputFolder=args.output_folder,

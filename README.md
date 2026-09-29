@@ -1,47 +1,53 @@
-# py-feat-extractor
+# GLARE-py-feat-extractor
 
-Extract facial Action Units from participant videos with both Py-Feat detector
-architectures. The repository preserves the versioned CSV/manifest/QC bundle
-from `facial-action-unit-extractor` and adds participant-folder batch handling.
+Extract facial Action Unit scores from participant videos with the Py-Feat v1
+and v2 detector architectures. Each detector produces a versioned CSV,
+quality-control report, and provenance manifest suitable for reproducible
+research workflows.
 
-There is deliberately no installed command-line executable. Run the Python
-script directly.
+## Requirements
 
-## Installation with uv
+- macOS, Linux, or Windows
+- [uv](https://docs.astral.sh/uv/)
+- FFmpeg, including shared libraries, available to the system
+- Internet access during the first installation and first detector run
 
-Python 3.11 or newer and [uv](https://docs.astral.sh/uv/) are required. Create
-the project environment and install the exact dependency versions recorded in
-`uv.lock`:
+The project supports Python 3.11 through 3.13. The included `.python-version`
+selects Python 3.13 by default; uv can download it when needed.
+
+Install FFmpeg with the normal package manager for your platform, for example:
+
+| Platform | Typical installation |
+| --- | --- |
+| macOS with Homebrew | `brew install ffmpeg` |
+| Ubuntu/Debian | `sudo apt-get install ffmpeg` |
+| Windows | Install a shared FFmpeg build and add its `bin` folder to `PATH` |
+
+Open a new terminal and verify both tools:
+
+```bash
+uv --version
+ffmpeg -version
+```
+
+Create the exact environment recorded in `uv.lock`:
 
 ```bash
 uv sync --locked
 ```
 
-`pyproject.toml` is the dependency source of truth and `uv.lock` is committed
-for reproducible installs. Use `uv add <package>` and `uv remove <package>` when
-changing dependencies, followed by `uv lock --locked` before committing.
-
-The first detector run can download Py-Feat model weights. PyTorch selects the
-supported CPU, CUDA, or MPS runtime for the current platform from the locked
-dependencies.
-
-On macOS, TorchCodec needs the Homebrew FFmpeg library folder available when
-Python starts. The runner detects Homebrew FFmpeg and restarts itself once with
-the required `DYLD_FALLBACK_LIBRARY_PATH`; no shell configuration is normally
-needed. If FFmpeg is not installed, install it before extracting video:
-
-```bash
-brew install ffmpeg
-```
+PyTorch and the detector models make this a large environment. The first
+detector run can download model weights. On macOS, the runner automatically
+makes Homebrew's FFmpeg libraries visible to TorchCodec when necessary.
 
 ## Input layout
 
-Each participant must have exactly one supported video. Supported extensions
-are `.avi`, `.m4v`, `.mkv`, `.mov`, `.mp4`, `.mpeg`, `.mpg`, `.webm`, and
-`.wmv` (case-insensitive). Hidden files and files inside hidden directories are
-ignored, including macOS `._` metadata sidecars.
+Each participant must have exactly one supported video. Extensions are
+`.avi`, `.m4v`, `.mkv`, `.mov`, `.mp4`, `.mpeg`, `.mpg`, `.webm`, and `.wmv`
+(case-insensitive). Hidden files and hidden directories are ignored, including
+macOS `._` metadata sidecars.
 
-For one participant, point `--data-folder` directly at that participant folder:
+One participant:
 
 ```text
 data/
@@ -50,12 +56,10 @@ data/
 ```
 
 ```bash
-uv run --locked python extract_action_units.py \
-  --data-folder data/300 \
-  --output-folder exports
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports"
 ```
 
-For all participants, point at their common root and add `--recursive`:
+Every participant below a common root:
 
 ```text
 data/
@@ -67,103 +71,129 @@ data/
 ```
 
 ```bash
-uv run --locked python extract_action_units.py \
-  --data-folder data \
-  --output-folder exports \
-  --recursive
+uv run --locked python extract_action_units.py --data-folder "data" --output-folder "exports" --recursive
 ```
 
-In recursive mode the first folder below `--data-folder` is the participant ID,
-so videos may be nested further inside a participant folder. More than one
-video for the same participant is rejected to prevent ambiguous or overwritten
-exports.
+In recursive mode, the first directory below the data root is the participant
+ID. Videos may be nested further within it. Multiple videos for one participant
+are rejected to prevent ambiguous or overwritten exports.
 
-## Detector selection
+## Detector and device selection
 
-Both detector versions run by default. Restrict a run with `--detectors`:
+Both detector versions run by default. Restrict extraction when required:
 
 ```bash
-# Py-Feat v1 only
-uv run --locked python extract_action_units.py \
-  --data-folder data/300 \
-  --output-folder exports \
-  --detectors v1
-
-# Explicitly run both (also the default)
-uv run --locked python extract_action_units.py \
-  --data-folder data \
-  --output-folder exports \
-  --recursive \
-  --detectors v1 v2
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --detectors v1
 ```
 
-Here, v1 and v2 mean `feat.Detectorv1` and `feat.Detectorv2` from the same
-installed Py-Feat package.
+```bash
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --detectors v2
+```
 
-## Output layout
+`--device auto` prefers CUDA, then Apple MPS, then CPU. An explicitly requested
+unavailable device fails immediately with an actionable error instead of
+silently falling back. For the most portable and deterministic choice, request
+CPU explicitly:
 
-Each detector writes the same three versioned raw export files as the original
-module:
+```bash
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --device cpu
+```
+
+## Output and integrity checks
+
+Each detector creates a three-file bundle:
 
 ```text
 exports/
   300/
     py-feat-v1/
       action_units.csv
-      manifest.json
       qc.json
+      manifest.json
     py-feat-v2/
       action_units.csv
-      manifest.json
       qc.json
+      manifest.json
 ```
 
-An existing complete export is reused only when its input hash, extractor
-version, schema, and extraction settings match. A conflicting export raises an
-error. Pass `--overwrite` to replace it:
+`action_units.csv` contains one row per sampled frame, explicit face-detection
+status, the number of faces, the selected face score, and normalized AU score
+columns.
+
+`qc.json` reports sampled, detected, missing-face, and multiple-face counts and
+fractions. These metrics make failed tracking or unexpected multi-person frames
+visible without loading the full CSV.
+
+`manifest.json` records:
+
+- the source-video and output SHA-256 hashes;
+- requested and resolved compute devices;
+- detector, package, FFmpeg, Python, operating-system, and architecture versions;
+- source and analyzed video metadata;
+- every extraction setting and the export schema version.
+
+The CSV and QC files are written atomically, followed by the manifest. An
+existing export is reused only when its schema, extractor version, source hash,
+settings, CSV hash, and QC hash all match. Incomplete, modified, or older-format
+exports raise an error rather than being silently reused.
+
+Replace a conflicting export explicitly:
 
 ```bash
-uv run --locked python extract_action_units.py \
-  --data-folder data/300 \
-  --output-folder exports \
-  --overwrite
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --overwrite
 ```
 
-## Short test runs
+Exports from a previous schema release need one `--overwrite` run before they
+can use the strengthened integrity checks.
 
-Use `--test-duration-seconds` to analyze only the beginning of each video. This
-is useful for checking installation, devices, folder discovery, and output
-before committing to a full run:
+## Short validation runs
+
+Analyze only the beginning of a video to validate installation, device support,
+input discovery, and output layout:
 
 ```bash
-uv run --locked python extract_action_units.py \
-  --data-folder data/300 \
-  --output-folder test-exports \
-  --test-duration-seconds 5 \
-  --overwrite
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "test-exports" --test-duration-seconds 5 --overwrite
 ```
 
-The prefix is decoded directly to a tensor, so the test does not re-encode the
-video. The requested duration is included in `manifest.json` and therefore
-participates in export reuse checks.
+The requested duration is recorded in `manifest.json`, so a test export cannot
+be mistaken for a full extraction.
 
-## Other options
+## Performance and memory
 
-```text
---device {auto,cpu,cuda,mps}       default: auto
---frame-step INTEGER              process every nth frame; default: 1
---batch-size INTEGER              default: 8
---face-detection-threshold FLOAT  default: 0.95
---no-progress                     hide progress output
+The default batch size is 8. Reduce it when GPU or system memory is limited:
+
+```bash
+uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --batch-size 2
 ```
 
-List the script's complete arguments with:
+Use `--frame-step 2` to analyze every second frame when that sampling is
+scientifically appropriate. Sampling settings are recorded in the manifest.
+
+Do not run two processes that write the same participant and detector folder
+simultaneously. Separate participant folders or output roots can be processed
+independently.
+
+## Troubleshooting
+
+- **FFmpeg not found:** open a new terminal after installation and confirm
+  `ffmpeg -version` succeeds.
+- **CUDA or MPS unavailable:** use `--device cpu`, or repair the local PyTorch
+  and driver installation.
+- **Out of memory:** reduce `--batch-size`; for v1, also consider a larger
+  `--frame-step` when scientifically acceptable.
+- **First run appears slow:** model download and initialization can take several
+  minutes.
+- **Output conflict:** inspect the existing manifest and QC, then use
+  `--overwrite` only when replacement is intended.
+- **Paths containing spaces:** quote paths as shown above.
+
+Show all script arguments:
 
 ```bash
 uv run --locked python extract_action_units.py --help
 ```
 
-The batch API is also importable for Python workflows:
+## Python API
 
 ```python
 from facsPipeline.batch import extractDataFolder
@@ -173,14 +203,13 @@ results = extractDataFolder(
     outputFolder="exports",
     recursive=True,
     detectors=("v1", "v2"),
+    device="auto",
     overwrite=False,
     testDurationSeconds=None,
 )
 ```
 
 ## Tests
-
-The discovery and orchestration tests use only the Python standard library:
 
 ```bash
 uv run --locked python -m unittest discover -s tests -v

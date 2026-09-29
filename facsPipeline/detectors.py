@@ -1,16 +1,32 @@
 import torch
-from feat import Detectorv1, Detectorv2
 
 
 def getAutoDevice():
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def resolveDevice(device="auto"):
-    return getAutoDevice() if device == "auto" else device
+    if device == "auto":
+        return getAutoDevice()
+    if device == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError("CUDA was requested but is not available to PyTorch")
+    if device == "mps":
+        mps = getattr(torch.backends, "mps", None)
+        if mps is None or not mps.is_available():
+            raise RuntimeError("MPS was requested but is not available to PyTorch")
+    if device not in ("cpu", "cuda", "mps"):
+        raise ValueError("device must be auto, cpu, cuda, or mps")
+    return device
 
 
 def createDetectorV1(device="auto", announce=True):
+    from feat import Detectorv1
+
     device = resolveDevice(device)
     if announce:
         print(f"Using device: {device}", flush=True)
@@ -27,6 +43,8 @@ def createDetectorV1(device="auto", announce=True):
 
 
 def createDetectorV2(device="auto", faceDetectionThreshold=0.95, announce=True):
+    from feat import Detectorv2
+
     device = resolveDevice(device)
     if announce:
         print(f"Using device: {device}", flush=True)
