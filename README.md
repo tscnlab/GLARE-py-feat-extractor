@@ -1,6 +1,6 @@
 # GLARE-py-feat-extractor
 
-Extract facial Action Unit scores from participant videos with the Py-Feat v1
+Extract facial Action Unit scores from participant videos with the [Py-Feat](https://py-feat.org/) v1
 and v2 detector architectures. Each detector produces a versioned CSV,
 quality-control report, and provenance manifest suitable for reproducible
 research workflows.
@@ -242,3 +242,7 @@ results = extractDataFolder(
 ```bash
 uv run --locked python -m unittest discover -s tests -v
 ```
+
+## Py-Feat Reference
+
+Cheong JH, Jolly E, Xie T, Byrne S, Kenney M, Chang LJ. Py-Feat: Python Facial Expression Analysis Toolbox. Affect Sci. 2023 Aug 8;4(4):781-796. doi: 10.1007/s42761-023-00191-4. PMID: 38156250; PMCID: PMC10751270.
