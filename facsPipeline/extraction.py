@@ -1,3 +1,5 @@
+"""Extract, validate, and persist one versioned Py-Feat AU bundle."""
+
 import importlib.metadata
 import json
 import math
@@ -23,6 +25,7 @@ from facsPipeline.provenance import getExtractorProvenance
 
 
 def videoMetadata(path):
+    """Decode a video header and return normalized dimensions and timing."""
     from feat.utils.io import decode_video
 
     try:
@@ -45,6 +48,7 @@ def videoMetadata(path):
 
 
 def packageVersion(packageName):
+    """Return an installed package version, or ``None`` when unavailable."""
     try:
         return importlib.metadata.version(packageName)
     except importlib.metadata.PackageNotFoundError:
@@ -52,6 +56,7 @@ def packageVersion(packageName):
 
 
 def matchingExport(outputFolder, inputIdentity, extractionConfig):
+    """Return a verified matching AU manifest, or ``None`` when incompatible."""
     files = [manifestFile, actionUnitsFile, qcFile]
     if not all((outputFolder / file).is_file() for file in files):
         return None
@@ -86,6 +91,10 @@ def matchingExport(outputFolder, inputIdentity, extractionConfig):
 
 
 def _loadTestFrames(inputVideo, metadata, testDurationSeconds, frameStep):
+    """Decode and sample the requested leading test duration.
+
+    Returns the sampled tensor frames and the unsampled decoded frame count.
+    """
     if metadata["fps"] is None:
         raise ValueError(
             f"Cannot apply a duration limit because the video FPS is unavailable: {inputVideo}"
@@ -105,6 +114,7 @@ def _loadTestFrames(inputVideo, metadata, testDurationSeconds, frameStep):
 
 
 def _analyzedMetadata(sourceMetadata, analyzedFrameCount):
+    """Return source metadata adjusted to an analyzed leading frame count."""
     metadata = sourceMetadata.copy()
     metadata["frame_count"] = analyzedFrameCount
     metadata["duration_s"] = (
@@ -128,6 +138,13 @@ def extractBundle(
     inputVideoSha256=None,
     extractorProvenance=None,
 ):
+    """Create or reuse one validated AU CSV, QC, and manifest bundle.
+
+    ``inputVideo`` supplies frames, ``outputFolder`` receives artifacts, and
+    detector/device/batch parameters fully describe extraction. A short test
+    duration analyzes only leading frames. The returned dictionary is the
+    completed manifest and contains a ``reused`` flag.
+    """
     inputVideo = Path(inputVideo).resolve()
     outputFolder = Path(outputFolder).resolve()
 

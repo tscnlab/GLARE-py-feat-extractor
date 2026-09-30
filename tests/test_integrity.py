@@ -1,3 +1,5 @@
+"""Tests for AU bundle hash and configuration integrity checks."""
+
 import json
 import tempfile
 import unittest
@@ -9,7 +11,10 @@ from facsPipeline.extraction import matchingExport
 
 
 class ExportIntegrityTests(unittest.TestCase):
+    """Verify valid bundle reuse and tamper detection."""
+
     def _writeBundle(self, outputFolder, inputIdentity, extractionConfig):
+        """Write a minimal internally consistent AU bundle for a test."""
         outputFolder.mkdir()
         actionUnits = outputFolder / "action_units.csv"
         qcFile = outputFolder / "qc.json"
@@ -26,6 +31,7 @@ class ExportIntegrityTests(unittest.TestCase):
         (outputFolder / "manifest.json").write_text(json.dumps(manifest))
 
     def test_matching_bundle_is_reused(self):
+        """A complete bundle with matching hashes and settings is accepted."""
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             output = Path(temporaryDirectory) / "output"
             config = {"detector": "v2"}
@@ -37,6 +43,7 @@ class ExportIntegrityTests(unittest.TestCase):
             self.assertIsNotNone(manifest)
 
     def test_tampered_csv_is_not_reused(self):
+        """Changing an AU CSV after export invalidates bundle reuse."""
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             output = Path(temporaryDirectory) / "output"
             config = {"detector": "v2"}

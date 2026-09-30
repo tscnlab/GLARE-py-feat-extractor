@@ -1,3 +1,5 @@
+"""Normalize AU predictions and provide atomic bundle and integrity helpers."""
+
 import hashlib
 import json
 import os
@@ -21,10 +23,12 @@ auScorePattern = re.compile(r"^au(\d{2})_score$", re.IGNORECASE)
 
 
 def readActionUnitsCsv(sourceFile):
+    """Read an Action Unit CSV path and return its pandas data frame."""
     return pd.read_csv(Path(sourceFile))
 
 
 def normalizeActionUnitColumns(data, sourceFile=None):
+    """Return a copy with ``au##_score`` columns normalized to ``AU##``."""
     renameColumns = {}
     for column in data.columns:
         match = auScorePattern.fullmatch(column)
@@ -40,6 +44,7 @@ def normalizeActionUnitColumns(data, sourceFile=None):
 
 
 def readManifest(outputFolder):
+    """Read a bundle manifest dictionary, returning empty data when absent."""
     path = Path(outputFolder) / manifestFile
     if not path.is_file():
         return {}
@@ -47,6 +52,7 @@ def readManifest(outputFolder):
 
 
 def runtimeMetadata():
+    """Return portable Python and operating-system runtime metadata."""
     return {
         "python": platform.python_version(),
         "system": platform.system(),
@@ -56,6 +62,7 @@ def runtimeMetadata():
 
 
 def ffmpegVersion():
+    """Return FFmpeg's version banner, or ``None`` when it is unavailable."""
     executable = shutil.which("ffmpeg")
     if executable is None:
         return None
@@ -75,6 +82,7 @@ def ffmpegVersion():
 
 
 def sha256File(path, chunkSize=1024 * 1024):
+    """Return the SHA-256 digest of a file read in configurable chunks."""
     path = Path(path)
     digest = hashlib.sha256()
     with path.open("rb") as file:
@@ -84,6 +92,12 @@ def sha256File(path, chunkSize=1024 * 1024):
 
 
 def normalizePredictions(predictions, frameCount, frameStep, fps):
+    """Convert raw Py-Feat predictions into one auditable row per sampled frame.
+
+    The highest-confidence detected face supplies AU scores. Frames without a
+    face remain present with missing scores. ``frameCount``, ``frameStep``, and
+    ``fps`` define the expected frame grid and relative video time.
+    """
     if frameStep < 1:
         raise ValueError("frameStep must be at least 1")
 
@@ -146,6 +160,7 @@ def normalizePredictions(predictions, frameCount, frameStep, fps):
 
 
 def buildQc(data):
+    """Summarize face detection and multiple-face rates for normalized rows."""
     frameCount = len(data)
     detectedCount = int(data["face_detected"].sum()) if frameCount else 0
     multipleCount = int((data["face_count"] > 1).sum()) if frameCount else 0
@@ -163,6 +178,7 @@ def buildQc(data):
 
 
 def writeJsonAtomic(value, path):
+    """Serialize a JSON-compatible value and atomically replace the target."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporaryPath = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -177,6 +193,7 @@ def writeJsonAtomic(value, path):
 
 
 def writeCsvAtomic(data, path, **csvOptions):
+    """Serialize a data frame and atomically replace the target CSV."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporaryPath = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -188,4 +205,5 @@ def writeCsvAtomic(data, path, **csvOptions):
 
 
 def utcNow():
+    """Return the current timezone-aware UTC time in ISO 8601 format."""
     return datetime.now(timezone.utc).isoformat()

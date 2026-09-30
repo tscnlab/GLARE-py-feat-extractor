@@ -4,11 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "glare-py-feat-extractor"
-version = "0.1.0"
-description = "Versioned facial Action Unit extraction with Py-Feat v1 and v2"
+version = "0.2.0"
+description = "Versioned facial Action Unit and burned-in timestamp extraction"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+  "opencv-contrib-python==4.10.0.84",
+  "paddleocr==3.7.0",
+  "paddlepaddle==3.3.1",
   "pandas==3.0.3",
   "py-feat==2.0.3",
   "torch==2.13.0",

@@ -1,3 +1,5 @@
+"""Canonical Action Unit identifiers and human-readable FACS names."""
+
 auColumns = [
     "AU01",
     "AU02",

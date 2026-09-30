@@ -1,3 +1,5 @@
+"""Run versioned Py-Feat and burned-in timestamp extraction from Python."""
+
 import argparse
 import json
 import os
@@ -13,6 +15,7 @@ from facsPipeline.batch import extractDataFolder
 
 
 def _requireFfmpeg():
+    """Raise an actionable error when AU extraction cannot find FFmpeg."""
     if shutil.which("ffmpeg") is None:
         raise RuntimeError(
             "FFmpeg was not found on PATH. Install FFmpeg, open a new shell, "
@@ -21,6 +24,7 @@ def _requireFfmpeg():
 
 
 def _homebrewFfmpegLibraryFolder():
+    """Return an installed Homebrew FFmpeg library directory, if available."""
     candidates = []
     ffmpegExecutable = shutil.which("ffmpeg")
     if ffmpegExecutable:
@@ -35,6 +39,11 @@ def _homebrewFfmpegLibraryFolder():
 
 
 def _configureMacosFfmpegLibraries():
+    """Re-execute on macOS with Homebrew FFmpeg libraries visible.
+
+    Returns ``True`` only when a replacement process is requested; otherwise
+    returns ``False`` without modifying the current process.
+    """
     marker = "_PY_FEAT_EXTRACTOR_FFMPEG_CONFIGURED"
     if sys.platform != "darwin" or os.environ.get(marker) == "1":
         return False
@@ -57,8 +66,12 @@ def _configureMacosFfmpegLibraries():
 
 
 def buildParser():
+    """Build and return the argument parser for the extraction script."""
     parser = argparse.ArgumentParser(
-        description="Extract facial Action Units from one or more participant videos."
+        description=(
+            "Extract facial Action Units and burned-in frame timestamps from "
+            "one or more participant videos."
+        )
     )
     parser.add_argument(
         "--data-folder",
@@ -75,14 +88,20 @@ def buildParser():
     parser.add_argument(
         "--recursive",
         action="store_true",
-        help="Search below the data folder and treat each first-level folder as a participant.",
+        help=(
+            "Search below the data folder and treat each first-level folder "
+            "as a participant."
+        ),
     )
     parser.add_argument(
-        "--detectors",
+        "--outputs",
         nargs="+",
-        choices=("v1", "v2"),
-        default=("v1", "v2"),
-        help="Py-Feat detector versions to run (default: v1 v2).",
+        choices=("v1", "v2", "timestamps"),
+        default=("v1", "v2", "timestamps"),
+        help=(
+            "Outputs to create (default: v1 v2 timestamps). Select any "
+            "combination of Py-Feat v1, Py-Feat v2, and timestamps."
+        ),
     )
     parser.add_argument(
         "--device",
@@ -92,6 +111,27 @@ def buildParser():
     parser.add_argument("--frame-step", type=int, default=1)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--face-detection-threshold", type=float, default=0.95)
+    parser.add_argument(
+        "--timer-roi",
+        type=int,
+        nargs=4,
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+        default=(238, 2, 141, 36),
+        help=(
+            "Pixel rectangle containing the burned-in HH:MM:SS timer "
+            "(default: 238 2 141 36)."
+        ),
+    )
+    parser.add_argument(
+        "--timer-device",
+        choices=("cpu", "gpu"),
+        default="cpu",
+        help="PaddleOCR execution device (default: cpu).",
+    )
+    parser.add_argument("--timer-scale", type=float, default=3.0)
+    parser.add_argument("--timer-batch-size", type=int, default=32)
+    parser.add_argument("--timer-min-confidence", type=float, default=0.9)
+    parser.add_argument("--timer-progress-step", type=int, default=300)
     parser.add_argument(
         "--test-duration-seconds",
         type=float,
@@ -111,13 +151,14 @@ def buildParser():
 
 
 def main(arguments=None):
+    """Parse optional arguments, run extraction, print JSON, and return results."""
     args = buildParser().parse_args(arguments)
-    _requireFfmpeg()
+    if "v1" in args.outputs or "v2" in args.outputs:
+        _requireFfmpeg()
     results = extractDataFolder(
         dataFolder=args.data_folder,
         outputFolder=args.output_folder,
         recursive=args.recursive,
-        detectors=args.detectors,
         device=args.device,
         frameStep=args.frame_step,
         batchSize=args.batch_size,
@@ -126,6 +167,13 @@ def main(arguments=None):
         overwrite=args.overwrite,
         testDurationSeconds=args.test_duration_seconds,
         requireRelease=args.require_release,
+        outputs=args.outputs,
+        timerRoi=args.timer_roi,
+        timerDevice=args.timer_device,
+        timerScale=args.timer_scale,
+        timerBatchSize=args.timer_batch_size,
+        timerMinConfidence=args.timer_min_confidence,
+        timerProgressStep=args.timer_progress_step,
     )
     print(json.dumps({"exports": results}, indent=2))
     return results

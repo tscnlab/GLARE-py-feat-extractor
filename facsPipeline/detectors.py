@@ -1,7 +1,10 @@
+"""Resolve compute devices and construct supported Py-Feat detectors."""
+
 import torch
 
 
 def getAutoDevice():
+    """Return the preferred available device in CUDA, MPS, CPU order."""
     if torch.cuda.is_available():
         return "cuda"
     mps = getattr(torch.backends, "mps", None)
@@ -11,6 +14,7 @@ def getAutoDevice():
 
 
 def resolveDevice(device="auto"):
+    """Resolve and validate a requested compute device string."""
     if device == "auto":
         return getAutoDevice()
     if device == "cuda" and not torch.cuda.is_available():
@@ -25,6 +29,7 @@ def resolveDevice(device="auto"):
 
 
 def createDetectorV1(device="auto", announce=True):
+    """Create and return the configured legacy Py-Feat v1 detector."""
     from feat import Detectorv1
 
     device = resolveDevice(device)
@@ -43,6 +48,7 @@ def createDetectorV1(device="auto", announce=True):
 
 
 def createDetectorV2(device="auto", faceDetectionThreshold=0.95, announce=True):
+    """Create and return Py-Feat v2 with the requested device and threshold."""
     from feat import Detectorv2
 
     device = resolveDevice(device)
@@ -63,6 +69,7 @@ def createDetector(
     faceDetectionThreshold=0.95,
     announce=True,
 ):
+    """Create the named Py-Feat detector and return its initialized model."""
     if detectorName == "v1":
         return createDetectorV1(device, announce=announce)
     if detectorName == "v2":
