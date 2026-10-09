@@ -1,4 +1,4 @@
-"""Run versioned Py-Feat and burned-in timestamp extraction from Python."""
+"""Run versioned Py-Feat Action Unit extraction from Python."""
 
 import argparse
 import json
@@ -69,7 +69,7 @@ def buildParser():
     """Build and return the argument parser for the extraction script."""
     parser = argparse.ArgumentParser(
         description=(
-            "Extract facial Action Units and burned-in frame timestamps from "
+            "Extract facial Action Units from "
             "one or more participant videos."
         )
     )
@@ -96,11 +96,11 @@ def buildParser():
     parser.add_argument(
         "--outputs",
         nargs="+",
-        choices=("v1", "v2", "timestamps"),
-        default=("v1", "v2", "timestamps"),
+        choices=("v1", "v2"),
+        default=("v1", "v2"),
         help=(
-            "Outputs to create (default: v1 v2 timestamps). Select any "
-            "combination of Py-Feat v1, Py-Feat v2, and timestamps."
+            "AU outputs to create (default: v1 v2). Select Py-Feat v1, "
+            "Py-Feat v2, or both."
         ),
     )
     parser.add_argument(
@@ -111,27 +111,6 @@ def buildParser():
     parser.add_argument("--frame-step", type=int, default=1)
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--face-detection-threshold", type=float, default=0.95)
-    parser.add_argument(
-        "--timer-roi",
-        type=int,
-        nargs=4,
-        metavar=("X", "Y", "WIDTH", "HEIGHT"),
-        default=(238, 2, 141, 36),
-        help=(
-            "Pixel rectangle containing the burned-in HH:MM:SS timer "
-            "(default: 238 2 141 36)."
-        ),
-    )
-    parser.add_argument(
-        "--timer-device",
-        choices=("cpu", "gpu"),
-        default="cpu",
-        help="PaddleOCR execution device (default: cpu).",
-    )
-    parser.add_argument("--timer-scale", type=float, default=3.0)
-    parser.add_argument("--timer-batch-size", type=int, default=32)
-    parser.add_argument("--timer-min-confidence", type=float, default=0.9)
-    parser.add_argument("--timer-progress-step", type=int, default=300)
     parser.add_argument(
         "--test-duration-seconds",
         type=float,
@@ -153,8 +132,7 @@ def buildParser():
 def main(arguments=None):
     """Parse optional arguments, run extraction, print JSON, and return results."""
     args = buildParser().parse_args(arguments)
-    if "v1" in args.outputs or "v2" in args.outputs:
-        _requireFfmpeg()
+    _requireFfmpeg()
     results = extractDataFolder(
         dataFolder=args.data_folder,
         outputFolder=args.output_folder,
@@ -168,12 +146,6 @@ def main(arguments=None):
         testDurationSeconds=args.test_duration_seconds,
         requireRelease=args.require_release,
         outputs=args.outputs,
-        timerRoi=args.timer_roi,
-        timerDevice=args.timer_device,
-        timerScale=args.timer_scale,
-        timerBatchSize=args.timer_batch_size,
-        timerMinConfidence=args.timer_min_confidence,
-        timerProgressStep=args.timer_progress_step,
     )
     print(json.dumps({"exports": results}, indent=2))
     return results

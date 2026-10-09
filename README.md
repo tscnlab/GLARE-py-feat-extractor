@@ -1,10 +1,13 @@
 # GLARE-py-feat-extractor
 
-Extract facial Action Unit scores and burned-in clock timestamps from
-participant videos. [Py-Feat](https://py-feat.org/) v1 and v2 each produce a
-versioned AU bundle, and PaddleOCR produces one independent timestamp bundle
-per participant. Every bundle includes quality control and provenance suitable
+Extract facial Action Unit scores from participant videos.
+[Py-Feat](https://py-feat.org/) v1 and v2 each produce a versioned AU bundle.
+Every bundle includes quality control and provenance suitable
 for reproducible research workflows.
+
+Burned-in clock extraction is handled separately by
+`GLARE-video-timestamp-extractor`; this repository no longer runs timestamp
+OCR. AU frame indices remain available for joining the two exports downstream.
 
 ## Requirements
 
@@ -37,7 +40,7 @@ Create the exact environment recorded in `uv.lock`:
 uv sync --locked
 ```
 
-PyTorch, PaddleOCR, and their models make this a large environment. The first
+PyTorch, Py-Feat, and their models make this a large environment. The first
 run of each model can download weights. On macOS, the runner automatically
 makes Homebrew's FFmpeg libraries visible to TorchCodec when necessary.
 
@@ -60,9 +63,7 @@ data/
 uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports"
 ```
 
-This default command creates both AU detector bundles and the timestamp
-bundle. The supplied default timer region is the GLARE recording layout
-`238 2 141 36`; verify it against a representative video before a full run.
+This default command creates both AU detector bundles.
 
 Every participant below a common root:
 
@@ -85,7 +86,7 @@ are rejected to prevent ambiguous or overwritten exports.
 
 ## Output and device selection
 
-Py-Feat v1, Py-Feat v2, and timestamps run by default. Use the single
+Py-Feat v1 and Py-Feat v2 run by default. Use the single
 `--outputs` selector to request any subset:
 
 ```bash
@@ -105,35 +106,9 @@ CPU explicitly:
 uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --device cpu
 ```
 
-PaddleOCR uses CPU by default on all supported platforms. Its device is
-configured independently with `--timer-device`. The locked environment uses
-the portable CPU build of PaddlePaddle.
-
-## Burned-in timestamp extraction
-
-The timer must display a 24-hour `HH:MM:SS` clock. Set its pixel region as
-`X Y WIDTH HEIGHT`; coordinates start at the upper-left corner of the video:
-
-```bash
-uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --timer-roi 238 2 141 36
-```
-
-Run only the timestamp stage when AU bundles already exist:
-
-```bash
-uv run --locked python extract_action_units.py --data-folder "data" --output-folder "exports" --recursive --outputs timestamps
-```
-
-Conversely, `--outputs v1 v2` retains the original AU-only workflow.
-OCR defaults reproduce the established extraction: 3x crop scaling, batch
-size 32, `PP-OCRv6_medium_rec`, and a 0.9 acceptance threshold. The scale,
-batch size, and confidence threshold can be changed with `--timer-scale`,
-`--timer-batch-size`, and `--timer-min-confidence`.
-
 ## Output and integrity checks
 
-Each detector creates its original three-file bundle. Timestamp extraction
-adds a separate four-file bundle and does not alter either AU CSV:
+Each detector creates its original three-file bundle:
 
 ```text
 exports/
@@ -146,35 +121,68 @@ exports/
       action_units.csv
       qc.json
       manifest.json
-    timestamps/
-      digital_timer_observations.csv
-      digital_timer_frames.csv
-      qc.json
-      manifest.json
 ```
 
 `action_units.csv` contains one row per sampled frame, explicit face-detection
 status, the number of faces, the selected face score, and normalized AU score
-columns.
+columns. `frame_index` is zero-based in the source video, including when
+`--frame-step` samples fewer frames. `video_time_s` is video-relative time
+derived from that index and the container FPS, not an extracted wall-clock
+timestamp. For wall-clock alignment, join `frame_index` to the separate
+`GLARE-video-timestamp-extractor` export from the same source video. Perform
+that join in downstream preparation, not in this extractor.
+
+The former `--outputs timestamps` selection and all `--timer-*` options have
+been removed. Existing timestamp exports are left untouched; use the separate
+timestamp extractor for new exports.
+
+### Every field in `action_units.csv` (schema 1.3.0)
+
+The table below lists all 26 columns, in export order. No DataFrame index is
+written. A missing face remains a row: `face_detected` is false, `face_count`
+is zero, and the face/AU scores are blank. If the chosen face lacks an AU
+prediction, that score is also blank; missing values are not replaced by zero.
+Coordinates, landmarks, emotion predictions and burned-in clock readings are
+not exported in this CSV.
+
+| Field | Type / units | Meaning |
+| --- | --- | --- |
+| `frame_index` | Integer, zero-based | Original source-video frame index, not the sampled-row number. |
+| `video_time_s` | Number, seconds | `frame_index / container FPS`; blank if FPS is unavailable. Not a measured wall-clock time. |
+| `face_detected` | Boolean (`True` / `False`) | Whether at least one prediction has a positive `FaceScore`. |
+| `face_count` | Integer | Number of predictions with a positive `FaceScore` on this frame. |
+| `face_selection_status` | String | `no_face`, `single_face`, or `highest_confidence` when several faces are present. Tied scores retain prediction order. |
+| `face_score` | Number | Py-Feat `FaceScore` for the selected face; the highest score wins when multiple faces are detected. Not AU confidence. |
+| `au01_score` | Model score | AU01 — Inner Brow Raiser. |
+| `au02_score` | Model score | AU02 — Outer Brow Raiser. |
+| `au04_score` | Model score | AU04 — Brow Lowerer. |
+| `au05_score` | Model score | AU05 — Upper Lid Raiser. |
+| `au06_score` | Model score | AU06 — Cheek Raiser. |
+| `au07_score` | Model score | AU07 — Lid Tightener. |
+| `au09_score` | Model score | AU09 — Nose Wrinkler. |
+| `au10_score` | Model score | AU10 — Upper Lip Raiser. |
+| `au11_score` | Model score | AU11 — Nasolabial Deepener. |
+| `au12_score` | Model score | AU12 — Lip Corner Puller. |
+| `au14_score` | Model score | AU14 — Dimpler. |
+| `au15_score` | Model score | AU15 — Lip Corner Depressor. |
+| `au17_score` | Model score | AU17 — Chin Raiser. |
+| `au20_score` | Model score | AU20 — Lip Stretcher. |
+| `au23_score` | Model score | AU23 — Lip Tightener. |
+| `au24_score` | Model score | AU24 — Lip Presser. |
+| `au25_score` | Model score | AU25 — Lips Part. |
+| `au26_score` | Model score | AU26 — Jaw Drop. |
+| `au28_score` | Model score | AU28 — Lip Suck. |
+| `au43_score` | Model score | AU43 — Eyes Closed. |
+
+AU values are the detector's unmodified model scores, with the documented
+range 0–1. They are not FACS A–E intensity labels or calibrated probabilities.
+The extractor does not clip scores, baseline-correct them, or threshold them
+into binary activation. The CSV schema is identical for v1 and v2; the detector
+and model are identified in each bundle's manifest.
 
 `qc.json` reports sampled, detected, missing-face, and multiple-face counts and
 fractions. These metrics make failed tracking or unexpected multi-person frames
 visible without loading the full CSV.
-
-`timestamps/digital_timer_observations.csv` contains one row for every decoded
-video frame, including raw and normalized OCR text, confidence, and whether the
-reading was accepted. `timestamps/digital_timer_frames.csv` collapses accepted
-readings into intervals with `first_frame`, `last_frame`, `timer_value`, and
-`clock_second`. An AU row belongs to an interval when its `frame_index` is
-between that interval's first and last frame (inclusive). Rejected readings
-remain explicit gaps and are never silently interpolated. Joining timestamps
-to AU rows is deliberately left to downstream preprocessing; AU exports are
-not modified.
-
-The timestamp `qc.json` reports recognized and rejected frames, recognition
-coverage, interval counts, confidence, and clock gaps. Its `manifest.json`
-records the OCR model and package versions, ROI, threshold, source identity,
-runtime, file hashes, and exact extractor release just like the AU manifests.
 
 `manifest.json` records:
 
@@ -197,8 +205,8 @@ Replace a conflicting export explicitly:
 uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "exports" --overwrite
 ```
 
-Exports from a previous schema release need one `--overwrite` run before they
-can use the strengthened integrity checks.
+Earlier development exports are not migrated. Use a fresh output folder or
+explicitly regenerate them with `--overwrite` when the export contract changes.
 
 ## Short validation runs
 
@@ -209,7 +217,7 @@ input discovery, and output layout:
 uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "test-exports" --test-duration-seconds 5 --overwrite
 ```
 
-The requested duration is applied to AU and timestamp extraction and recorded
+The requested duration is applied to AU extraction and recorded
 in every `manifest.json`, so a test export cannot be mistaken for a full
 extraction. To keep this check quick on large or remote videos, short runs
 record the source file size and modification time but do not hash the entire
@@ -228,16 +236,15 @@ uv run --locked python extract_action_units.py --data-folder "data" --output-fol
 ```
 
 The guard runs before model loading and refuses an uncommitted, untagged, or
-unlocked checkout. To prepare release 0.2.0 after committing and testing it:
+unlocked checkout. All extractors use `0.x.x` development versions until they
+are ready for their first stable `1.0.0` releases. Development tags identify
+reproducible snapshots, not a backward-compatibility promise.
 
-```bash
-git tag -a v0.2.0 -m "GLARE-py-feat-extractor 0.2.0"
-```
-
-The tag must point at the same commit as `HEAD`. Publish that tag with the
-repository or create the corresponding GitHub release. A verified manifest
-then contains `release_id: "v0.2.0"`, `is_release: true`, the full commit hash,
-and the lockfile hash. Keep `manifest.json` with every exported dataset.
+At stable release preparation, align the package version and lockfile with
+`1.0.0`, test and commit the source, then tag that commit `v1.0.0` and publish it. The
+release guard requires the tag matching the package version to point at `HEAD`.
+A verified manifest records that release ID, `is_release: true`, the full
+commit hash and lockfile hash. Keep `manifest.json` with every exported dataset.
 
 ## Performance and memory
 
@@ -249,9 +256,6 @@ uv run --locked python extract_action_units.py --data-folder "data/300" --output
 
 Use `--frame-step 2` to analyze every second frame when that sampling is
 scientifically appropriate. Sampling settings are recorded in the manifest.
-Timestamp OCR intentionally still reads every frame so second boundaries and
-rejected readings remain auditable. Adjust its independent batch size with
-`--timer-batch-size`.
 
 Do not run two processes that write the same participant export folder
 simultaneously. Separate participant folders or output roots can be processed
@@ -267,10 +271,6 @@ independently.
   `--frame-step` when scientifically acceptable.
 - **First run appears slow:** model download and initialization can take several
   minutes.
-- **Poor timer recognition coverage:** confirm `--timer-roi` on a representative
-  frame, then inspect `digital_timer_observations.csv`; lower
-  `--timer-min-confidence` only with a documented validation rationale.
-- **No timer is present:** use `--outputs v1 v2`.
 - **Output conflict:** inspect the existing manifest and QC, then use
   `--overwrite` only when replacement is intended.
 - **Paths containing spaces:** quote paths as shown above.
@@ -294,8 +294,7 @@ results = extractDataFolder(
     overwrite=False,
     testDurationSeconds=None,
     requireRelease=True,
-    outputs=("v1", "v2", "timestamps"),
-    timerRoi=(238, 2, 141, 36),
+    outputs=("v1", "v2"),
 )
 ```
 

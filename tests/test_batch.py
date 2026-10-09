@@ -100,7 +100,7 @@ class BatchExtractionTests(unittest.TestCase):
     """Verify requested outputs, paths, hashes, and batch forwarding."""
 
     def test_defaults_to_both_detectors_and_requested_output_layout(self):
-        """Default extraction schedules v1, v2, and timestamp bundles."""
+        """Default extraction schedules only the two versioned AU bundles."""
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             root = Path(temporaryDirectory)
             participantFolder = root / "data" / "300"
@@ -118,15 +118,7 @@ class BatchExtractionTests(unittest.TestCase):
             with (
                 patch("facsPipeline.batch._extractBundle", fakeExtractBundle),
                 patch(
-                    "facsPipeline.batch._extractTimerBundle",
-                    return_value={"reused": False},
-                ) as extractTimerBundle,
-                patch(
                     "facsPipeline.batch._detectorProvider",
-                    return_value=lambda: object(),
-                ),
-                patch(
-                    "facsPipeline.batch._timerRecognizerProvider",
                     return_value=lambda: object(),
                 ),
             ):
@@ -147,21 +139,13 @@ class BatchExtractionTests(unittest.TestCase):
             )
             self.assertTrue(all(call["testDurationSeconds"] == 3 for call in calls))
             self.assertTrue(all(call["inputVideoSha256"] is None for call in calls))
-            self.assertEqual(extractTimerBundle.call_count, 1)
-            timerOptions = extractTimerBundle.call_args.kwargs
-            self.assertEqual(
-                timerOptions["outputFolder"],
-                outputFolder.resolve() / "300" / "timestamps",
-            )
-            self.assertEqual(timerOptions["testDurationSeconds"], 3)
-            self.assertEqual(timerOptions["inputVideoSha256"], None)
             self.assertEqual(
                 [result["export_type"] for result in results],
-                ["action_units", "action_units", "timestamps"],
+                ["action_units", "action_units"],
             )
 
     def test_full_run_hashes_source_once_for_both_detectors(self):
-        """A full run shares one source hash across all three exports."""
+        """A full run shares one source hash across both AU exports."""
         with tempfile.TemporaryDirectory() as temporaryDirectory:
             root = Path(temporaryDirectory)
             participantFolder = root / "300"
@@ -175,14 +159,6 @@ class BatchExtractionTests(unittest.TestCase):
                 ) as extractBundle,
                 patch(
                     "facsPipeline.batch._detectorProvider",
-                    return_value=lambda: object(),
-                ),
-                patch(
-                    "facsPipeline.batch._extractTimerBundle",
-                    return_value={"reused": False},
-                ) as extractTimerBundle,
-                patch(
-                    "facsPipeline.batch._timerRecognizerProvider",
                     return_value=lambda: object(),
                 ),
                 patch(
@@ -203,10 +179,7 @@ class BatchExtractionTests(unittest.TestCase):
                     for call in extractBundle.call_args_list
                 )
             )
-            self.assertEqual(
-                extractTimerBundle.call_args.kwargs["inputVideoSha256"],
-                "source-hash",
-            )
+            self.assertEqual(extractBundle.call_count, 2)
 
     def test_accepts_one_output_as_a_string(self):
         """A scalar output name schedules only the selected detector."""
@@ -225,14 +198,6 @@ class BatchExtractionTests(unittest.TestCase):
                     "facsPipeline.batch._detectorProvider",
                     return_value=lambda: object(),
                 ),
-                patch(
-                    "facsPipeline.batch._extractTimerBundle",
-                    return_value={"reused": True},
-                ),
-                patch(
-                    "facsPipeline.batch._timerRecognizerProvider",
-                    return_value=lambda: object(),
-                ),
             ):
                 results = extractDataFolder(
                     participantFolder,
@@ -246,37 +211,15 @@ class BatchExtractionTests(unittest.TestCase):
             self.assertEqual(results[0]["detector"], "v2")
             self.assertTrue(results[0]["reused"])
 
-    def test_can_extract_only_timestamps(self):
-        """Timestamp-only selection does not schedule either AU detector."""
-        with tempfile.TemporaryDirectory() as temporaryDirectory:
-            root = Path(temporaryDirectory)
-            participantFolder = root / "300"
-            participantFolder.mkdir()
-            (participantFolder / "recording.avi").touch()
-
-            with (
-                patch("facsPipeline.batch._extractBundle") as extractBundle,
-                patch(
-                    "facsPipeline.batch._extractTimerBundle",
-                    return_value={"reused": False},
-                ) as extractTimerBundle,
-                patch(
-                    "facsPipeline.batch._timerRecognizerProvider",
-                    return_value=lambda: object(),
-                ),
-            ):
-                results = extractDataFolder(
-                    participantFolder,
-                    root / "exports",
-                    outputs="timestamps",
-                    progress=False,
-                    testDurationSeconds=1,
-                )
-
-            extractBundle.assert_not_called()
-            extractTimerBundle.assert_called_once()
-            self.assertEqual(len(results), 1)
-            self.assertEqual(results[0]["export_type"], "timestamps")
+    def test_rejects_non_au_outputs_before_discovery(self):
+        """Removed timestamp and invalid selections fail before any I/O."""
+        for outputs in ("timestamps", ("v1", "timestamps"), (), "invalid"):
+            with self.subTest(outputs=outputs), patch(
+                "facsPipeline.batch.discoverParticipantVideos"
+            ) as discover:
+                with self.assertRaisesRegex(ValueError, "v1, v2, or both"):
+                    extractDataFolder("data", "exports", outputs=outputs)
+                discover.assert_not_called()
 
 
 if __name__ == "__main__":

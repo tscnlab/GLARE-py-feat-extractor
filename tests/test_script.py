@@ -1,5 +1,7 @@
 """Tests for script arguments and platform-specific FFmpeg setup."""
 
+import contextlib
+import io
 import unittest
 from os import pathsep
 from pathlib import Path
@@ -17,23 +19,21 @@ class ScriptArgumentTests(unittest.TestCase):
     """Verify command arguments and their portable defaults."""
 
     def test_defaults_run_all_outputs(self):
-        """Omitting output selection schedules v1, v2, and timestamps."""
+        """Omitting output selection schedules only the two AU detectors."""
         args = buildParser().parse_args(
             ["--data-folder", "data/300", "--output-folder", "exports"]
         )
 
         self.assertEqual(args.data_folder, Path("data/300"))
         self.assertEqual(args.output_folder, Path("exports"))
-        self.assertEqual(tuple(args.outputs), ("v1", "v2", "timestamps"))
-        self.assertEqual(tuple(args.timer_roi), (238, 2, 141, 36))
-        self.assertEqual(args.timer_device, "cpu")
+        self.assertEqual(tuple(args.outputs), ("v1", "v2"))
         self.assertFalse(args.recursive)
         self.assertFalse(args.overwrite)
         self.assertFalse(args.require_release)
         self.assertIsNone(args.test_duration_seconds)
 
     def test_allows_selected_outputs_and_test_duration(self):
-        """Explicit output, ROI, duration, overwrite, and release flags parse."""
+        """Explicit output, duration, overwrite, and release flags parse."""
         args = buildParser().parse_args(
             [
                 "--data-folder",
@@ -43,14 +43,7 @@ class ScriptArgumentTests(unittest.TestCase):
                 "--recursive",
                 "--outputs",
                 "v1",
-                "timestamps",
-                "--timer-roi",
-                "10",
-                "20",
-                "100",
-                "30",
-                "--timer-min-confidence",
-                "0.8",
+                "v2",
                 "--test-duration-seconds",
                 "2.5",
                 "--overwrite",
@@ -58,13 +51,20 @@ class ScriptArgumentTests(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(args.outputs, ["v1", "timestamps"])
-        self.assertEqual(args.timer_roi, [10, 20, 100, 30])
-        self.assertEqual(args.timer_min_confidence, 0.8)
+        self.assertEqual(args.outputs, ["v1", "v2"])
         self.assertTrue(args.recursive)
         self.assertTrue(args.overwrite)
         self.assertTrue(args.require_release)
         self.assertEqual(args.test_duration_seconds, 2.5)
+
+    def test_rejects_removed_timestamp_options(self):
+        """Legacy timestamp selection and timer flags fail before extraction."""
+        for option in (["--outputs", "timestamps"], ["--timer-scale", "3"]):
+            with self.subTest(option=option), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    buildParser().parse_args(
+                        ["--data-folder", "data/300", "--output-folder", "exports", *option]
+                    )
 
 
 class MacosFfmpegTests(unittest.TestCase):
@@ -125,11 +125,11 @@ class FfmpegPreflightTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "ffmpeg -version"):
                 _requireFfmpeg()
 
-    def test_timestamp_only_run_does_not_require_system_ffmpeg(self):
-        """Timestamp-only extraction bypasses the AU FFmpeg preflight."""
+    def test_default_run_requires_ffmpeg_and_forwards_only_au_options(self):
+        """Default execution checks FFmpeg and forwards only AU settings."""
         with (
             patch("extract_action_units._requireFfmpeg") as requireFfmpeg,
-            patch("extract_action_units.extractDataFolder", return_value=[]),
+            patch("extract_action_units.extractDataFolder", return_value=[]) as extract,
             patch("builtins.print"),
         ):
             main(
@@ -138,12 +138,12 @@ class FfmpegPreflightTests(unittest.TestCase):
                     "data/300",
                     "--output-folder",
                     "exports",
-                    "--outputs",
-                    "timestamps",
                 ]
             )
 
-        requireFfmpeg.assert_not_called()
+        requireFfmpeg.assert_called_once_with()
+        self.assertEqual(tuple(extract.call_args.kwargs["outputs"]), ("v1", "v2"))
+        self.assertFalse(any(key.startswith("timer") for key in extract.call_args.kwargs))
 
 
 if __name__ == "__main__":
