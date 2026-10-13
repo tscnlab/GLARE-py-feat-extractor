@@ -164,7 +164,8 @@ def extractDataFolder(
     faceDetectionThreshold=0.95,
     progress=True,
     overwrite=False,
-    testDurationSeconds=None,
+    testStartFrame=0,
+    testDurationFrames=None,
     requireRelease=False,
     outputs=("v1", "v2"),
 ):
@@ -173,8 +174,8 @@ def extractDataFolder(
     ``dataFolder`` identifies one participant or a recursive participant root;
     ``outputFolder`` receives the versioned bundles. Parameters use camelCase
     to preserve this module's existing public API. ``outputs`` may contain
-    Py-Feat ``"v1"``, ``"v2"``, or both. Frame indices and video-relative
-    seconds are retained for downstream alignment with separate clock exports.
+    Py-Feat ``"v1"``, ``"v2"``, or both. Absolute source frame indices are
+    retained for downstream alignment with separate clock exports.
 
     Returns
     -------
@@ -187,6 +188,12 @@ def extractDataFolder(
     supportedOutputs = {"v1", "v2"}
     if not outputs or any(output not in supportedOutputs for output in outputs):
         raise ValueError("outputs must contain v1, v2, or both")
+    if not isinstance(testStartFrame, int) or testStartFrame < 0:
+        raise ValueError("testStartFrame must be a nonnegative integer")
+    if (testDurationFrames is not None and
+            (not isinstance(testDurationFrames, int) or testDurationFrames < 1)):
+        raise ValueError("testDurationFrames must be a positive integer")
+    isTest = testStartFrame != 0 or testDurationFrames is not None
 
     extractorProvenance = getExtractorProvenance()
     if requireRelease:
@@ -218,7 +225,7 @@ def extractDataFolder(
                     flush=True,
                 )
             inputHash = None
-            if testDurationSeconds is None:
+            if not isTest:
                 if participantVideo.videoPath not in inputHashes:
                     inputHashes[participantVideo.videoPath] = sha256File(
                         participantVideo.videoPath
@@ -234,7 +241,8 @@ def extractDataFolder(
                 faceDetectionThreshold=faceDetectionThreshold,
                 progress=progress,
                 overwrite=overwrite,
-                testDurationSeconds=testDurationSeconds,
+                testStartFrame=testStartFrame,
+                testDurationFrames=testDurationFrames,
                 detectorProvider=detectorProvider,
                 inputVideoSha256=inputHash,
                 extractorProvenance=extractorProvenance,

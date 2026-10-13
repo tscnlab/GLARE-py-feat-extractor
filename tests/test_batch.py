@@ -126,7 +126,8 @@ class BatchExtractionTests(unittest.TestCase):
                     participantFolder,
                     outputFolder,
                     progress=False,
-                    testDurationSeconds=3,
+                    testStartFrame=120,
+                    testDurationFrames=300,
                 )
 
             self.assertEqual([call["detectorName"] for call in calls], ["v1", "v2"])
@@ -137,7 +138,8 @@ class BatchExtractionTests(unittest.TestCase):
                     outputFolder.resolve() / "300" / "py-feat-v2",
                 ],
             )
-            self.assertTrue(all(call["testDurationSeconds"] == 3 for call in calls))
+            self.assertTrue(all(call["testStartFrame"] == 120 for call in calls))
+            self.assertTrue(all(call["testDurationFrames"] == 300 for call in calls))
             self.assertTrue(all(call["inputVideoSha256"] is None for call in calls))
             self.assertEqual(
                 [result["export_type"] for result in results],

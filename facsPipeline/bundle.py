@@ -15,7 +15,7 @@ import pandas as pd
 from facsPipeline.constants import auColumns
 
 
-exportSchemaVersion = "1.3.0"
+exportSchemaVersion = "1.4.0"
 actionUnitsFile = "action_units.csv"
 qcFile = "qc.json"
 manifestFile = "manifest.json"
@@ -91,12 +91,13 @@ def sha256File(path, chunkSize=1024 * 1024):
     return digest.hexdigest()
 
 
-def normalizePredictions(predictions, frameCount, frameStep, fps):
+def normalizePredictions(predictions, frameCount, frameStep, frameOffset=0):
     """Convert raw Py-Feat predictions into one auditable row per sampled frame.
 
     The highest-confidence detected face supplies AU scores. Frames without a
-    face remain present with missing scores. ``frameCount``, ``frameStep``, and
-    ``fps`` define the expected frame grid and relative video time.
+    face remain present with missing scores. ``frameCount`` and ``frameStep``
+    define the expected frame grid. ``frameOffset`` maps a bounded-test tensor
+    back to absolute source-video frame indices.
     """
     if frameStep < 1:
         raise ValueError("frameStep must be at least 1")
@@ -130,9 +131,9 @@ def normalizePredictions(predictions, frameCount, frameStep, fps):
             faces = faces.sort_values("FaceScore", ascending=False, kind="stable")
             selectedFace = faces.iloc[0]
 
+        sourceFrameIndex = frameOffset + frameIndex
         row = {
-            "frame_index": int(frameIndex),
-            "video_time_s": frameIndex / fps if fps else None,
+            "frame_index": int(sourceFrameIndex),
             "face_detected": selectedFace is not None,
             "face_count": faceCount,
             "face_selection_status": (

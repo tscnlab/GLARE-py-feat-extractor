@@ -126,19 +126,18 @@ exports/
 `action_units.csv` contains one row per sampled frame, explicit face-detection
 status, the number of faces, the selected face score, and normalized AU score
 columns. `frame_index` is zero-based in the source video, including when
-`--frame-step` samples fewer frames. `video_time_s` is video-relative time
-derived from that index and the container FPS, not an extracted wall-clock
-timestamp. For wall-clock alignment, join `frame_index` to the separate
-`GLARE-video-timestamp-extractor` export from the same source video. Perform
+`--frame-step` samples fewer frames. No elapsed time or video duration is
+inferred from container FPS. For wall-clock alignment, join `frame_index` to
+the `GLARE-video-timestamp-extractor` export from the same source video. Perform
 that join in downstream preparation, not in this extractor.
 
 The former `--outputs timestamps` selection and all `--timer-*` options have
 been removed. Existing timestamp exports are left untouched; use the separate
 timestamp extractor for new exports.
 
-### Every field in `action_units.csv` (schema 1.3.0)
+### Every field in `action_units.csv` (schema 1.4.0)
 
-The table below lists all 26 columns, in export order. No DataFrame index is
+The table below lists all 25 columns, in export order. No DataFrame index is
 written. A missing face remains a row: `face_detected` is false, `face_count`
 is zero, and the face/AU scores are blank. If the chosen face lacks an AU
 prediction, that score is also blank; missing values are not replaced by zero.
@@ -148,7 +147,6 @@ not exported in this CSV.
 | Field | Type / units | Meaning |
 | --- | --- | --- |
 | `frame_index` | Integer, zero-based | Original source-video frame index, not the sampled-row number. |
-| `video_time_s` | Number, seconds | `frame_index / container FPS`; blank if FPS is unavailable. Not a measured wall-clock time. |
 | `face_detected` | Boolean (`True` / `False`) | Whether at least one prediction has a positive `FaceScore`. |
 | `face_count` | Integer | Number of predictions with a positive `FaceScore` on this frame. |
 | `face_selection_status` | String | `no_face`, `single_face`, or `highest_confidence` when several faces are present. Tied scores retain prediction order. |
@@ -210,16 +208,23 @@ explicitly regenerate them with `--overwrite` when the export contract changes.
 
 ## Short validation runs
 
-Analyze only the beginning of a video to validate installation, device support,
+Analyze a short video segment to validate installation, device support,
 input discovery, and output layout:
 
 ```bash
-uv run --locked python extract_action_units.py --data-folder "data/300" --output-folder "test-exports" --test-duration-seconds 5 --overwrite
+uv run --locked python extract_action_units.py \
+  --data-folder "data/300" --output-folder "test-exports" \
+  --test-start-frame 1200 --test-duration-frames 600 --overwrite
 ```
 
-The requested duration is applied to AU extraction and recorded
-in every `manifest.json`, so a test export cannot be mistaken for a full
-extraction. To keep this check quick on large or remote videos, short runs
+`--test-start-frame` begins at the selected zero-based source frame instead of
+frame zero and defaults to `0`. `--test-duration-frames` is the number of frames
+to analyze and defaults to every remaining frame. Exported `frame_index` values
+remain relative to the full source video, not the shortened tensor.
+
+The requested frame count and start frame are applied to AU extraction and
+recorded in every `manifest.json`, so a test export cannot be mistaken for a
+full extraction. To keep this check quick on large or remote videos, short runs
 record the source file size and modification time but do not hash the entire
 source. Full extractions hash each participant video once and reuse that hash
 across all requested bundles.
@@ -292,7 +297,8 @@ results = extractDataFolder(
     recursive=True,
     device="auto",
     overwrite=False,
-    testDurationSeconds=None,
+    testStartFrame=0,
+    testDurationFrames=None,
     requireRelease=True,
     outputs=("v1", "v2"),
 )

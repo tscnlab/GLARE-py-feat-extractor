@@ -30,10 +30,11 @@ class ScriptArgumentTests(unittest.TestCase):
         self.assertFalse(args.recursive)
         self.assertFalse(args.overwrite)
         self.assertFalse(args.require_release)
-        self.assertIsNone(args.test_duration_seconds)
+        self.assertIsNone(args.test_duration_frames)
+        self.assertEqual(args.test_start_frame, 0)
 
-    def test_allows_selected_outputs_and_test_duration(self):
-        """Explicit output, duration, overwrite, and release flags parse."""
+    def test_allows_selected_outputs_and_test_frame_bounds(self):
+        """Explicit output, frame bounds, overwrite, and release flags parse."""
         args = buildParser().parse_args(
             [
                 "--data-folder",
@@ -44,8 +45,10 @@ class ScriptArgumentTests(unittest.TestCase):
                 "--outputs",
                 "v1",
                 "v2",
-                "--test-duration-seconds",
-                "2.5",
+                "--test-duration-frames",
+                "300",
+                "--test-start-frame",
+                "120",
                 "--overwrite",
                 "--require-release",
             ]
@@ -55,7 +58,8 @@ class ScriptArgumentTests(unittest.TestCase):
         self.assertTrue(args.recursive)
         self.assertTrue(args.overwrite)
         self.assertTrue(args.require_release)
-        self.assertEqual(args.test_duration_seconds, 2.5)
+        self.assertEqual(args.test_duration_frames, 300)
+        self.assertEqual(args.test_start_frame, 120)
 
     def test_rejects_removed_timestamp_options(self):
         """Legacy timestamp selection and timer flags fail before extraction."""

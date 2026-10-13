@@ -2,7 +2,6 @@
 
 import importlib.metadata
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -33,17 +32,13 @@ def videoMetadata(path):
     except Exception as exception:
         raise ValueError(f"Could not open video: {path}") from exception
 
-    fps = float(metadata.average_fps) if metadata.average_fps else None
     frameCount = int(metadata.num_frames) if metadata.num_frames else None
     frameWidth = int(metadata.width) if metadata.width else None
     frameHeight = int(metadata.height) if metadata.height else None
     return {
-        "fps": fps,
         "frame_count": frameCount,
         "frame_width": frameWidth,
         "frame_height": frameHeight,
-        "duration_s": frameCount / fps if frameCount and fps else None,
-        "time_source": "frame_index_divided_by_container_fps",
     }
 
 
@@ -90,36 +85,45 @@ def matchingExport(outputFolder, inputIdentity, extractionConfig):
     return manifest
 
 
-def _loadTestFrames(inputVideo, metadata, testDurationSeconds, frameStep):
-    """Decode and sample the requested leading test duration.
+def _loadTestFrames(
+    inputVideo,
+    metadata,
+    testStartFrame,
+    testDurationFrames,
+    frameStep,
+):
+    """Decode and sample a bounded test segment from a source frame.
 
     Returns the sampled tensor frames and the unsampled decoded frame count.
     """
-    if metadata["fps"] is None:
-        raise ValueError(
-            f"Cannot apply a duration limit because the video FPS is unavailable: {inputVideo}"
-        )
-
-    requestedFrameCount = max(1, math.ceil(testDurationSeconds * metadata["fps"]))
     if metadata["frame_count"] is not None:
-        requestedFrameCount = min(requestedFrameCount, metadata["frame_count"])
+        if testStartFrame >= metadata["frame_count"]:
+            raise ValueError(
+                f"testStartFrame {testStartFrame} is outside the "
+                f"{metadata['frame_count']}-frame video"
+            )
 
     from feat.utils.io import decode_video
 
-    decodedFrames = decode_video(str(inputVideo))[:requestedFrameCount]
+    endFrame = (
+        testStartFrame + testDurationFrames
+        if testDurationFrames is not None
+        else None
+    )
+    decodedFrames = decode_video(str(inputVideo))[
+        testStartFrame:endFrame
+    ]
     analyzedFrameCount = len(decodedFrames)
     if analyzedFrameCount == 0:
         raise ValueError(f"No frames could be decoded from video: {inputVideo}")
     return decodedFrames[::frameStep], analyzedFrameCount
 
 
-def _analyzedMetadata(sourceMetadata, analyzedFrameCount):
-    """Return source metadata adjusted to an analyzed leading frame count."""
+def _analyzedMetadata(sourceMetadata, analyzedFrameCount, testStartFrame):
+    """Return source metadata adjusted to one bounded analysis segment."""
     metadata = sourceMetadata.copy()
     metadata["frame_count"] = analyzedFrameCount
-    metadata["duration_s"] = (
-        analyzedFrameCount / metadata["fps"] if metadata["fps"] else None
-    )
+    metadata["start_frame"] = testStartFrame
     return metadata
 
 
@@ -133,7 +137,8 @@ def extractBundle(
     faceDetectionThreshold=0.95,
     progress=True,
     overwrite=False,
-    testDurationSeconds=None,
+    testStartFrame=0,
+    testDurationFrames=None,
     detectorProvider=None,
     inputVideoSha256=None,
     extractorProvenance=None,
@@ -141,9 +146,9 @@ def extractBundle(
     """Create or reuse one validated AU CSV, QC, and manifest bundle.
 
     ``inputVideo`` supplies frames, ``outputFolder`` receives artifacts, and
-    detector/device/batch parameters fully describe extraction. A short test
-    duration analyzes only leading frames. The returned dictionary is the
-    completed manifest and contains a ``reused`` flag.
+    detector/device/batch parameters fully describe extraction. Short-test
+    frame bounds limit analysis to the selected segment. The returned
+    dictionary is the completed manifest and contains a ``reused`` flag.
     """
     inputVideo = Path(inputVideo).resolve()
     outputFolder = Path(outputFolder).resolve()
@@ -156,8 +161,11 @@ def extractBundle(
         raise ValueError("detectorName must be v1 or v2")
     if not 0 <= faceDetectionThreshold <= 1:
         raise ValueError("faceDetectionThreshold must be between 0 and 1")
-    if testDurationSeconds is not None and testDurationSeconds <= 0:
-        raise ValueError("testDurationSeconds must be greater than 0")
+    if not isinstance(testStartFrame, int) or testStartFrame < 0:
+        raise ValueError("testStartFrame must be a nonnegative integer")
+    if (testDurationFrames is not None and
+            (not isinstance(testDurationFrames, int) or testDurationFrames < 1)):
+        raise ValueError("testDurationFrames must be a positive integer")
 
     from facsPipeline.detectors import createDetector, resolveDevice
 
@@ -171,12 +179,14 @@ def extractBundle(
         "frame_step": frameStep,
         "batch_size": batchSize,
         "face_detection_threshold": faceDetectionThreshold,
-        "test_duration_seconds": testDurationSeconds,
+        "test_start_frame": testStartFrame,
+        "test_duration_frames": testDurationFrames,
         "contract_version": exportSchemaVersion,
         "extractor_release": extractorProvenance,
     }
     sourceMetadata = videoMetadata(inputVideo)
-    if inputVideoSha256 is None and testDurationSeconds is None:
+    isTest = testStartFrame != 0 or testDurationFrames is not None
+    if inputVideoSha256 is None and not isTest:
         inputVideoSha256 = sha256File(inputVideo)
     inputStat = inputVideo.stat()
     inputIdentity = {
@@ -223,7 +233,7 @@ def extractBundle(
         "face_detection_threshold": faceDetectionThreshold,
         "progress_bar": progress,
     }
-    if testDurationSeconds is None:
+    if not isTest:
         detectionArguments["data_type"] = "video"
         if frameStep > 1:
             detectionArguments["skip_frames"] = frameStep
@@ -233,7 +243,8 @@ def extractBundle(
         frames, analyzedFrameCount = _loadTestFrames(
             inputVideo,
             sourceMetadata,
-            testDurationSeconds,
+            testStartFrame,
+            testDurationFrames,
             frameStep,
         )
         detectionArguments["data_type"] = "tensor"
@@ -241,13 +252,17 @@ def extractBundle(
         predictions = predictions.copy()
         if len(predictions) and "frame" in predictions.columns:
             predictions["frame"] = predictions["frame"] * frameStep
-        analyzedMetadata = _analyzedMetadata(sourceMetadata, analyzedFrameCount)
+        analyzedMetadata = _analyzedMetadata(
+            sourceMetadata,
+            analyzedFrameCount,
+            testStartFrame,
+        )
 
     actionUnits = normalizePredictions(
         predictions,
         analyzedMetadata["frame_count"],
         frameStep,
-        analyzedMetadata["fps"],
+        frameOffset=testStartFrame if isTest else 0,
     )
     qc = buildQc(actionUnits)
 
