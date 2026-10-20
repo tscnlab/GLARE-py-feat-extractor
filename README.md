@@ -14,7 +14,7 @@ OCR. AU frame indices remain available for joining the two exports downstream.
 - macOS, Linux, or Windows
 - [uv](https://docs.astral.sh/uv/) 0.12.20 through 0.12.x
 - FFmpeg, including shared libraries, available to the system for AU extraction
-- Internet access during the first installation and first run of each model
+- Internet access during installation and model download (or image build)
 
 The project supports Python 3.11 through 3.13. The included `.python-version`
 selects Python 3.13 by default; uv can download it when needed.
@@ -43,6 +43,69 @@ uv sync --locked
 PyTorch, Py-Feat, and their models make this a large environment. The first
 run of each model can download weights. On macOS, the runner automatically
 makes Homebrew's FFmpeg libraries visible to TorchCodec when necessary.
+
+### Download models when building a cluster image
+
+After installing the locked environment, run:
+
+```bash
+uv run --locked python install_models.py
+```
+
+This loads both runtime detector configurations on CPU, including v1's lazily
+loaded pose MLP. It needs neither a GPU nor an input video. Download and model
+loading failures stop the build with a nonzero exit status; existing cached
+models are reused. No additional dependencies are needed.
+
+The included `Apptainer.def` bundles the source, locked environment, FFmpeg,
+and models. It uses a digest-pinned uv 0.12.20/Python 3.13 Debian Trixie slim
+base. Build from the repository root on a Linux machine matching the cluster's
+CPU architecture, with internet access and Apptainer fakeroot support:
+
+```bash
+apptainer build --fakeroot pyfeat.sif Apptainer.def
+apptainer test --cleanenv pyfeat.sif
+```
+
+The build validates model loading on CPU and checks OpenCV, TorchCodec's
+FFmpeg libraries, and the command-line entry point. It does not need a GPU.
+Only required source files are copied; the host `.venv` and Git history are
+excluded. Build-time uv downloads are not retained as a second package cache.
+
+Py-Feat 2.0.3 explicitly stores these downloads in `feat/resources` inside its
+installed Python package. Keep that environment and its model files in the
+image at the same path for extraction; setting `HF_HOME` does not relocate
+this cache. `HF_HUB_OFFLINE=1` prevents runtime Hub requests and uses cached
+files only. Set it at runtime, after the online build step. Avoid
+`FEAT_MULTITASK_WEIGHTS` and `FEAT_POSE_MLP_PATH` overrides during the build
+unless their referenced files will also be bundled at the same paths.
+
+Check that the bundled models load without Hub requests:
+
+```bash
+apptainer exec --cleanenv pyfeat.sif /app/.venv/bin/python /app/install_models.py
+```
+
+Run a short extraction with explicit input/output mounts (create the host
+output directory first):
+
+```bash
+apptainer run --cleanenv \
+    --bind /path/to/raw:/data:ro --bind /path/to/exports:/exports \
+    pyfeat.sif --data-folder /data/300 --output-folder /exports \
+    --device cpu --test-duration-frames 60
+```
+
+For CUDA jobs, add Apptainer's `--nv` option and request `--device cuda`.
+Keep the built SIF with your exports: base-image digests and `uv.lock` pin the
+base and Python packages, while OS updates and downloaded model weights may
+change between builds.
+
+Bundled source uses archive provenance because the image excludes `.git`.
+For exact Git provenance and `--require-release`, mount a clean, appropriately
+tagged checkout at `/src:ro` and execute
+`/app/.venv/bin/python /src/extract_action_units.py` with `apptainer exec`.
+Keep `/app` intact so the bundled environment and models remain available.
 
 ## Input layout
 
