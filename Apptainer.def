@@ -1,40 +1,22 @@
 Bootstrap: docker
-From: ghcr.io/astral-sh/uv:0.12.20-python3.13-trixie-slim@sha256:520ead6668d302a3d307d63e3b2b02a3205e69f503dfc1af836d609d3ff591e0
+From: ghcr.io/astral-sh/uv:0.12.20-python3.13-trixie-slim
 
 %files
     uv.lock /app/uv.lock
     pyproject.toml /app/pyproject.toml
-    .python-version /app/.python-version
-    README.md /app/README.md
-    extract_action_units.py /app/extract_action_units.py
-    facsPipeline /app/facsPipeline
     install_models.py /app/install_models.py
 
 %environment
     export PYTHONUNBUFFERED=1
-    export PATH="/app/.venv/bin:$PATH"
-    # Use the model cache inside feat/resources without contacting the Hub.
     export HF_HUB_OFFLINE=1
 
 %post
     set -eu
-    # Runtime libraries for OpenCV, XGBoost and TorchCodec; git supports
-    # provenance when running a separately mounted research checkout.
     apt-get update
     apt-get install -y --no-install-recommends \
         ca-certificates ffmpeg git libgl1 libglib2.0-0t64 libgomp1
     rm -rf /var/lib/apt/lists/*
     cd /app
-    # Force the base-image interpreter instead of downloading into /root.
-    uv sync --locked --no-dev --no-cache --compile-bytecode --python /usr/local/bin/python
-    # %environment applies at runtime, so this build step can download models.
+    # Install dependencies only; extraction code runs from the host checkout.
+    uv sync --locked --no-install-project --no-cache
     .venv/bin/python install_models.py
-
-%test
-    set -eu
-    ffmpeg -version
-    /app/.venv/bin/python -c 'import cv2; from torchcodec.decoders import VideoDecoder'
-    /app/.venv/bin/python /app/extract_action_units.py --help
-
-%runscript
-    exec /app/.venv/bin/python /app/extract_action_units.py "$@"

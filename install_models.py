@@ -6,20 +6,29 @@ from pathlib import Path
 def install_models() -> Path:
     """Install both configured detectors on CPU and return their shared cache.
 
-    Uses the runtime detector factories so disabled emotion, identity, and gaze
-    models are not downloaded. No GPU or input video is needed. Download or
-    model-loading errors propagate to fail the image build.
+    Matches facsPipeline.detectors without importing the extractor, so only
+    this script is needed in the image. No GPU or input video is needed.
+    Download or model-loading errors propagate to fail the image build.
     """
     # Import feat first so its OpenMP/XGBoost initialization precedes torch.
+    from feat import Detectorv1, Detectorv2
     from feat.utils.io import get_resource_path
     from feat.utils.face_pose_mlp import _load_pose_mlp
 
-    from facsPipeline.detectors import createDetector
-
     model_path = Path(get_resource_path())
-    for detector_name in ("v1", "v2"):
+    # Keep these configurations aligned with facsPipeline/detectors.py.
+    configurations = (
+        ("v1", Detectorv1, dict(
+            face_model="retinaface", landmark_model="mobilefacenet", au_model="xgb",
+            emotion_model=None, identity_model=None, gaze_model=None, device="cpu",
+        )),
+        ("v2", Detectorv2, dict(
+            device="cpu", face_detection_threshold=0.95, identity_model=None, amp=False,
+        )),
+    )
+    for detector_name, detector_class, options in configurations:
         print(f"Installing Py-Feat {detector_name} on CPU", flush=True)
-        detector = createDetector(detector_name, device="cpu", announce=False)
+        detector = detector_class(**options)
         if detector_name == "v1":
             # v1 downloads this auxiliary model on first inference rather than
             # in its constructor. The pinned upstream loader returns None on
