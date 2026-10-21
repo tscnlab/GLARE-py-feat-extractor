@@ -106,6 +106,10 @@ the first 60 frames with batch size 8, using the current checkout and the
 image's dependencies and models. It limits native thread pools to the CPU
 request without assuming Nyx enforces CPU binding. Each job writes a fresh
 `exports/test-300-<job-id>/300/` folder and logs to `slurm-<job-id>.out`.
+`CONTAINER_IMAGE` must name an existing readable SIF on the compute node; use
+its full path if it is outside the submission directory. The script checks
+this before creating outputs or running GPU diagnostics. The SIF's filename
+is whichever name was supplied to `apptainer build`.
 
 A successful test creates `py-feat-v1/` and `py-feat-v2/`, each containing
 `action_units.csv`, `qc.json`, and `manifest.json`. Check 60 sampled frames

@@ -19,6 +19,17 @@ case "${DEVICE}" in
     cuda) apptainer_options+=(--nv) ;;
     *) printf 'DEVICE must be cpu or cuda\n' >&2; exit 2 ;;
 esac
+
+# Resolve local image paths before creating outputs or running GPU diagnostics.
+if [[ "${CONTAINER_IMAGE}" != /* ]]; then
+    CONTAINER_IMAGE="${PWD}/${CONTAINER_IMAGE}"
+fi
+if [[ ! -f "${CONTAINER_IMAGE}" || ! -r "${CONTAINER_IMAGE}" ]]; then
+    printf 'Cannot read container image: %s\n' "${CONTAINER_IMAGE}" >&2
+    printf 'Set CONTAINER_IMAGE to the full path of the rebuilt CUDA 12.8 SIF.\n' >&2
+    exit 2
+fi
+
 output_folder="${PWD}/exports/test-300-${SLURM_JOB_ID}"
 mkdir -p "${PWD}/exports"
 # Refuse to reuse an output folder: this job must perform real inference.
