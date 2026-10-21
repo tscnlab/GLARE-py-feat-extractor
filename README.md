@@ -176,6 +176,44 @@ screen; repeat promising settings and check other
 video segments before choosing a production configuration. A larger batch may
 exceed GPU memory; retain that failure log rather than rebuilding the image.
 
+### Full-video concurrency benchmark
+
+`run_benchmark.sh` compares the **same four complete source videos**, first
+sequentially on one GPU, then concurrently on four GPUs. Both phases export
+**v1 and v2**, with batch size 16, every frame, and eight native CPU threads
+per worker. The job reserves one exclusive GPU node with 32 CPUs for up to
+24 hours. Unlike the short tests, it exercises the normal video-loading path,
+source hashing, and complete export writing; expect hours rather than minutes.
+The current image works without rebuilding.
+
+```bash
+DATA_ROOT=/path/to/face-video-root sbatch run_benchmark.sh
+```
+
+By default, the first four discovered participant IDs are used. To select four
+representative participants, append `--participants ID1 ID2 ID3 ID4`. The
+original videos are read directly. The launcher starts each participant in a
+fresh process and assigns it one GPU; no two concurrent workers share a GPU.
+Each participant runs v1 then v2. This measures participant-level parallelism;
+keeping models loaded between participants is a possible later optimization.
+
+Copy back `slurm-<job-id>.out` and the entire `exports/scaling-<job-id>/` folder.
+Inside `results/`, `plan.json` records settings, sources, GPUs, and code identity;
+`sequential/` and `parallel/` hold standard participant bundles, worker logs,
+per-detector timings, peak worker host memory, and one-second GPU samples.
+`summary.json` validates bundle hashes and full-frame coverage, compares AU
+scores and detections, and reports total throughput speedup and speedup divided
+by four (GPU scaling efficiency). A worker failure fails the job; its log is
+retained. Existing benchmark roots are rejected so outputs cannot be reused
+instead of performing timed inference.
+
+Compare **total phase times for the same four videos**, rather than one video's
+latency, to judge throughput. Check GPU utilization/memory, worker memory,
+complete outputs, and score differences before scaling to 24 videos. The later
+phase can benefit from filesystem caches: append `--parallel-first` on a repeat
+to reverse the order if the result is close or inconsistent. Eight thread-pool
+threads per worker is a limit, not CPU affinity; Nyx does not enforce binding.
+
 ## Input layout
 
 Each participant must have exactly one supported video. Extensions are
