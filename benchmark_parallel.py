@@ -1,4 +1,4 @@
-"""Compare sequential and four-GPU extraction of the same four full videos."""
+"""Compare one and four GPU workers using bounded, incrementally decoded video."""
 
 import argparse
 from concurrent.futures import as_completed, ThreadPoolExecutor
@@ -26,7 +26,7 @@ THREAD_VARIABLES = (
 
 
 def extractVideo(args):
-    """Extract both full-video bundles in this isolated GPU worker.
+    """Extract both detector bundles in this isolated GPU worker.
 
     ``args`` supplies the source, participant, batch size, and output root.
     Write standard bundles plus worker timing and peak host-memory metrics.
@@ -43,7 +43,9 @@ def extractVideo(args):
     print(f"Participant {args.participant}: GPU {gpu.uuid}, "
           f"CUDA_VISIBLE_DEVICES={os.environ['CUDA_VISIBLE_DEVICES']}", flush=True)
     provenance = getExtractorProvenance()
-    sourceHash = sha256File(args.video)
+    # Bounded tests identify the source by size/mtime, matching existing short
+    # tests. Avoid reading the entire source just to benchmark its first frames.
+    sourceHash = sha256File(args.video) if args.frames == 0 else None
     durations = {}
     for detector in ("v1", "v2"):
         started = time.perf_counter()
@@ -55,6 +57,8 @@ def extractVideo(args):
             batchSize=args.batch_size,
             inputVideoSha256=sourceHash,
             extractorProvenance=provenance,
+            testDurationFrames=args.frames or None,
+            streamTest=args.frames > 0,
         )
         durations[detector] = time.perf_counter() - started
     usage = resource.getrusage(resource.RUSAGE_SELF)
@@ -71,7 +75,7 @@ def extractVideo(args):
     }, args.output_folder / args.participant / "worker.json")
 
 
-def runVideo(video, folder, gpu, batchSize, threads):
+def runVideo(video, folder, gpu, batchSize, threads, frames=2000):
     """Run one participant in a fresh interpreter and return elapsed metrics."""
     environment = os.environ.copy()
     environment["CUDA_VISIBLE_DEVICES"] = str(gpu)
@@ -83,6 +87,7 @@ def runVideo(video, folder, gpu, batchSize, threads):
         "--participant", video.participantId,
         "--output-folder", str(folder),
         "--batch-size", str(batchSize),
+        "--frames", str(frames),
     ]
     started = time.perf_counter()
     with (folder / f"{video.participantId}.log").open("w") as log:
@@ -95,7 +100,7 @@ def runVideo(video, folder, gpu, batchSize, threads):
     return metrics
 
 
-def runPhase(videos, folder, workers, batchSize, threads):
+def runPhase(videos, folder, workers, batchSize, threads, frames=2000):
     """Time the same video workload with bounded workers and unique GPUs.
 
     Save per-video metrics and one-second GPU utilization/memory samples.
@@ -110,7 +115,7 @@ def runPhase(videos, folder, workers, batchSize, threads):
         """Borrow one GPU for the whole participant and return it afterward."""
         gpu = availableGpus.get()
         try:
-            return runVideo(video, folder, gpu, batchSize, threads)
+            return runVideo(video, folder, gpu, batchSize, threads, frames)
         finally:
             availableGpus.put(gpu)
 
@@ -145,7 +150,7 @@ def compareBundles(sequential, parallel):
     """Validate complete bundles and report paired score and detection changes.
 
     Inputs are the two bundle directories. Stream their CSVs to avoid holding
-    full-video tables in the controller. Raise for corrupt or mismatched inputs.
+    video tables in the controller. Raise for corrupt or mismatched inputs.
     """
     manifests = []
     qcs = []
@@ -156,13 +161,16 @@ def compareBundles(sequential, parallel):
                           ("qc.json", "qc_sha256")):
             if sha256File(folder / name) != manifest[key]:
                 raise ValueError(f"Invalid {name} hash: {folder}")
-        if (manifest["reused"] or
-                manifest["input_video_identity"]["sha256_scope"] != "full_file" or
-                manifest["extraction_config"]["test_duration_frames"] is not None):
-            raise ValueError(f"Expected a fresh full-video extraction: {folder}")
+        config = manifest["extraction_config"]
+        bounded = config["test_duration_frames"] is not None
+        expectedScope = "not_computed_for_short_test" if bounded else "full_file"
+        if (manifest["reused"] or config.get("test_start_frame", 0) != 0 or
+                manifest["input_video_identity"]["sha256_scope"] != expectedScope or
+                (bounded and config.get("test_frame_loading") != "video")):
+            raise ValueError(f"Expected a fresh streaming extraction: {folder}")
         manifests.append(manifest)
         qcs.append(qc)
-    for key in ("input_video_identity", "source_video_file", "source_video",
+    for key in ("input_video_identity", "source_video_file", "source_video", "video",
                 "extraction_config", "au_columns", "model_id", "pyfeat_version",
                 "torch_version", "torchvision_version", "torchcodec_version"):
         if manifests[0][key] != manifests[1][key]:
@@ -199,8 +207,12 @@ def compareBundles(sequential, parallel):
                     maximumDifference = max(maximumDifference, difference)
                     compared += 1
             count += 1
-    if count != manifests[0]["source_video"]["frame_count"]:
-        raise ValueError("CSV does not cover the full source video")
+    expectedFrames = manifests[0]["source_video"]["frame_count"]
+    duration = manifests[0]["extraction_config"]["test_duration_frames"]
+    if duration is not None:
+        expectedFrames = min(expectedFrames, duration)
+    if count != expectedFrames or count != manifests[0]["video"]["frame_count"]:
+        raise ValueError("CSV does not cover the requested video frames")
     for index, qc in enumerate(qcs):
         if (qc["sampled_frame_count"] != count or
                 qc["detected_frame_count"] != detected[index] or
@@ -240,6 +252,8 @@ def benchmark(args):
         "extractor_release": getExtractorProvenance(),
         "participants": ids, "sources": [str(video.videoPath) for video in videos],
         "outputs": ["v1", "v2"], "batch_size": args.batch_size,
+        "frames_per_video": args.frames or None,
+        "frame_loading": "video",
         "cpu_threads_per_worker": args.threads,
         "phase_order": (["parallel", "sequential"] if args.parallel_first
                         else ["sequential", "parallel"]),
@@ -250,7 +264,7 @@ def benchmark(args):
     phases = {}
     for phase in plan["phase_order"]:
         phases[phase] = runPhase(videos, folder / phase, 1 if phase == "sequential" else 4,
-                                 args.batch_size, args.threads)
+                                 args.batch_size, args.threads, args.frames)
     sequential, parallel = phases["sequential"], phases["parallel"]
     comparisons = {}
     for participant in ids:
@@ -280,7 +294,7 @@ def main(arguments=None):
     """Parse benchmark/worker arguments and execute the selected operation."""
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
-    controller = modes.add_parser("run", help="Benchmark the same four full videos")
+    controller = modes.add_parser("run", help="Benchmark the same four video segments")
     controller.add_argument("--data-folder", type=Path, required=True)
     controller.add_argument("--participants", nargs=4,
                             help="Four IDs; default: the first four discovered IDs")
@@ -293,9 +307,11 @@ def main(arguments=None):
     for mode in (controller, worker):
         mode.add_argument("--output-folder", type=Path, required=True)
         mode.add_argument("--batch-size", type=int, default=16)
+        mode.add_argument("--frames", type=int, default=2000,
+                          help="First source frames per video (default: 2000; 0: full video)")
     args = parser.parse_args(arguments)
-    if args.batch_size < 1 or (args.mode == "run" and args.threads < 1):
-        parser.error("batch size and thread count must be positive")
+    if args.batch_size < 1 or args.frames < 0 or (args.mode == "run" and args.threads < 1):
+        parser.error("batch size/threads must be positive; frames must be nonnegative")
     if args.mode == "worker":
         extractVideo(args)
     else:

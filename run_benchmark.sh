@@ -3,12 +3,12 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=32
-#SBATCH --time=24:00:00
+#SBATCH --time=02:00:00
 #SBATCH --partition=gpu
 #SBATCH --exclusive
 #SBATCH --output=slurm-%j.out
 
-# Compare one and four GPU workers using the same four complete source videos.
+# Compare one and four GPU workers using the first 2000 frames of four videos.
 set -euo pipefail
 : "${DATA_ROOT:?Set DATA_ROOT to the participant face-video root}"
 CONTAINER_IMAGE="${CONTAINER_IMAGE:-${PWD}/GLARE-py-feat-extractor.sif}"

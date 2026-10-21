@@ -6,8 +6,9 @@ import unittest
 from unittest.mock import patch
 
 import numpy as np
+import pandas as pd
 
-from facsPipeline.extraction import _loadTestFrames
+from facsPipeline.extraction import _detectStreamingSegment, _loadTestFrames
 
 
 class TestFrameLoadingTests(unittest.TestCase):
@@ -70,6 +71,65 @@ class TestFrameLoadingTests(unittest.TestCase):
 
         np.testing.assert_array_equal(frames, [4, 5, 6])
         self.assertEqual(analyzedFrameCount, 3)
+
+
+class StreamingFrameTests(unittest.TestCase):
+    """Verify bounded decoding through the native video dataset factory."""
+
+    def test_streams_exact_indices_and_restores_factory_on_success_or_failure(self):
+        """Boundaries, sampling, and cleanup hold without preloading images."""
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                decoded = []
+                module = types.ModuleType("benchmark_fake_detector")
+
+                class VideoDataset:
+                    """Simulate an indexed video with lazy image decoding."""
+
+                    def __init__(self, *args, **kwargs):
+                        """Read metadata only, leaving images undecoded."""
+                        self.video_frames = np.arange(10)
+
+                    def __len__(self):
+                        """Return the selected frame count without decoding."""
+                        return len(self.video_frames)
+
+                    def __getitem__(self, index):
+                        """Decode just the indexed source frame."""
+                        frame = int(self.video_frames[index])
+                        decoded.append(frame)
+                        return frame
+
+                class Detector:
+                    """Exercise the same dataset-factory lookup as Py-Feat."""
+
+                    def detect(self, path, data_type):
+                        """Iterate the video dataset and optionally fail."""
+                        self.data_type = data_type
+                        dataset = module.VideoDataset(path)
+                        if decoded:
+                            raise AssertionError("The constructor preloaded images")
+                        frames = [dataset[index] for index in range(len(dataset))]
+                        if fail:
+                            raise RuntimeError("inference failed")
+                        return pd.DataFrame({"frame": frames})
+
+                Detector.__module__ = module.__name__
+                module.VideoDataset = VideoDataset
+                detector = Detector()
+                with patch.dict(sys.modules, {module.__name__: module}):
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "inference failed"):
+                            _detectStreamingSegment(detector, "video.avi", {}, 5, 4, 2)
+                    else:
+                        result, count = _detectStreamingSegment(
+                            detector, "video.avi", {}, 5, 4, 2,
+                        )
+                        self.assertEqual(result["frame"].tolist(), [0, 2])
+                        self.assertEqual(count, 4)
+                self.assertEqual(decoded, [5, 7])
+                self.assertEqual(detector.data_type, "video")
+                self.assertIs(module.VideoDataset, VideoDataset)
 
 
 if __name__ == "__main__":

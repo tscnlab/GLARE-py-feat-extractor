@@ -1,9 +1,11 @@
 """Extract, validate, and persist one versioned Py-Feat AU bundle."""
 
+import importlib
 import importlib.metadata
 import json
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 from facsPipeline import __version__
 from facsPipeline.bundle import (
@@ -127,6 +129,51 @@ def _analyzedMetadata(sourceMetadata, analyzedFrameCount, testStartFrame):
     return metadata
 
 
+def _detectStreamingSegment(
+    detector, inputVideo, detectionArguments, startFrame, durationFrames, frameStep,
+):
+    """Detect a bounded segment using Py-Feat's incremental video dataset.
+
+    Return predictions and the unsampled segment length. Py-Feat 2.0.3 has no
+    frame-bound argument, so temporarily replace its dataset factory with a
+    subclass that limits frame indices, not decoded images. This scoped swap
+    is intended for isolated benchmark processes, not concurrent threads.
+    """
+    detectorModule = importlib.import_module(type(detector).__module__)
+    videoDataset = detectorModule.VideoDataset
+    analyzedFrameCount = None
+
+    class SegmentVideoDataset(videoDataset):
+        """Keep normal lazy decoding while selecting only the requested indices."""
+
+        def __init__(self, *args, **kwargs):
+            """Initialize native video decoding and bound the source-frame list."""
+            nonlocal analyzedFrameCount
+            super().__init__(*args, **kwargs)
+            endFrame = len(self.video_frames)
+            if durationFrames is not None:
+                endFrame = min(endFrame, startFrame + durationFrames)
+            if startFrame >= endFrame:
+                raise ValueError("The streaming test starts outside the video")
+            analyzedFrameCount = endFrame - startFrame
+            self.video_frames = self.video_frames[startFrame:endFrame:frameStep]
+
+    # Each GPU benchmark worker is a separate interpreter. Restore the native
+    # factory even on failure; do not modify installed Py-Feat files.
+    with patch.object(detectorModule, "VideoDataset", SegmentVideoDataset):
+        predictions = detector.detect(
+            str(inputVideo), data_type="video", **detectionArguments,
+        )
+    if analyzedFrameCount is None:
+        raise RuntimeError("Py-Feat did not initialize its video dataset")
+    # The normalizer adds the segment's source offset below. Native video
+    # predictions already contain that offset, so make it relative first.
+    predictions = predictions.copy()
+    if len(predictions) and "frame" in predictions.columns:
+        predictions["frame"] = predictions["frame"] - startFrame
+    return predictions, analyzedFrameCount
+
+
 def extractBundle(
     inputVideo,
     outputFolder,
@@ -142,6 +189,7 @@ def extractBundle(
     detectorProvider=None,
     inputVideoSha256=None,
     extractorProvenance=None,
+    streamTest=False,
 ):
     """Create or reuse one validated AU CSV, QC, and manifest bundle.
 
@@ -149,6 +197,8 @@ def extractBundle(
     detector/device/batch parameters fully describe extraction. Short-test
     frame bounds limit analysis to the selected segment. The returned
     dictionary is the completed manifest and contains a ``reused`` flag.
+    ``streamTest=True`` uses incremental video decoding for a bounded test in
+    an isolated process; regular short tests retain their tensor-loading path.
     """
     inputVideo = Path(inputVideo).resolve()
     outputFolder = Path(outputFolder).resolve()
@@ -186,6 +236,10 @@ def extractBundle(
     }
     sourceMetadata = videoMetadata(inputVideo)
     isTest = testStartFrame != 0 or testDurationFrames is not None
+    if streamTest:
+        if not isTest:
+            raise ValueError("streamTest requires a bounded test segment")
+        extractionConfig["test_frame_loading"] = "video"
     if inputVideoSha256 is None and not isTest:
         inputVideoSha256 = sha256File(inputVideo)
     inputStat = inputVideo.stat()
@@ -239,6 +293,14 @@ def extractBundle(
             detectionArguments["skip_frames"] = frameStep
         predictions = detector.detect(str(inputVideo), **detectionArguments)
         analyzedMetadata = sourceMetadata
+    elif streamTest:
+        predictions, analyzedFrameCount = _detectStreamingSegment(
+            detector, inputVideo, detectionArguments,
+            testStartFrame, testDurationFrames, frameStep,
+        )
+        analyzedMetadata = _analyzedMetadata(
+            sourceMetadata, analyzedFrameCount, testStartFrame,
+        )
     else:
         frames, analyzedFrameCount = _loadTestFrames(
             inputVideo,

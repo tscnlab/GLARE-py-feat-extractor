@@ -1,4 +1,4 @@
-"""Verify GPU isolation, full-video extraction, and benchmark validation."""
+"""Verify GPU isolation, streaming extraction, and benchmark validation."""
 
 import argparse
 import csv
@@ -24,7 +24,7 @@ class WorkerTests(unittest.TestCase):
         lock = threading.Lock()
         assigned = []
 
-        def fakeRun(video, folder, gpu, batchSize, threads):
+        def fakeRun(video, folder, gpu, batchSize, threads, frames):
             """Hold each task until all four GPU assignments are active."""
             with lock:
                 assigned.append(gpu)
@@ -61,44 +61,50 @@ class WorkerTests(unittest.TestCase):
             self.assertIn(str(video.videoPath), command)
             self.assertIn("worker", command)
             self.assertNotIn("--test-duration-frames", command)
+            self.assertEqual(command[command.index("--frames") + 1], "2000")
             self.assertTrue(run.call_args.kwargs["check"])
 
-    def test_worker_extracts_both_complete_videos_and_hashes_once(self):
-        """Both detector calls retain full-video defaults and one source hash."""
+    def test_worker_sets_streaming_bounds_and_hashes_only_full_sources(self):
+        """Both detectors share a full-source hash or receive streaming bounds."""
         import torch
 
-        with tempfile.TemporaryDirectory() as temporary:
-            args = argparse.Namespace(video=Path(temporary) / "recording.avi",
-                                      participant="300", output_folder=Path(temporary),
-                                      batch_size=16)
-            with (
-                patch("facsPipeline.extraction.extractBundle") as extract,
-                patch.object(benchmark, "sha256File", return_value="source-hash") as digest,
-                patch.object(benchmark, "getExtractorProvenance", return_value={}),
-                patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "2"}),
-                patch.object(torch.cuda, "is_available", return_value=True),
-                patch.object(torch.cuda, "get_device_properties",
-                             return_value=argparse.Namespace(name="test", uuid="uuid")),
-                patch.object(torch.cuda, "synchronize"),
-                patch.object(torch, "ones"),
-            ):
-                benchmark.extractVideo(args)
-            digest.assert_called_once_with(args.video)
-            self.assertEqual([call.kwargs["detectorName"] for call in extract.call_args_list],
-                             ["v1", "v2"])
-            for call in extract.call_args_list:
-                self.assertEqual(call.kwargs["inputVideoSha256"], "source-hash")
-                self.assertEqual(call.kwargs["batchSize"], 16)
-                self.assertEqual(call.kwargs["device"], "cuda")
-                self.assertNotIn("testDurationFrames", call.kwargs)
-            self.assertTrue((Path(temporary) / "300" / "worker.json").is_file())
+        for frames in (0, 2000):
+            with self.subTest(frames=frames), tempfile.TemporaryDirectory() as temporary:
+                args = argparse.Namespace(video=Path(temporary) / "recording.avi",
+                                          participant="300", output_folder=Path(temporary),
+                                          batch_size=16, frames=frames)
+                with (
+                    patch("facsPipeline.extraction.extractBundle") as extract,
+                    patch.object(benchmark, "sha256File", return_value="source-hash") as digest,
+                    patch.object(benchmark, "getExtractorProvenance", return_value={}),
+                    patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "2"}),
+                    patch.object(torch.cuda, "is_available", return_value=True),
+                    patch.object(torch.cuda, "get_device_properties",
+                                 return_value=argparse.Namespace(name="test", uuid="uuid")),
+                    patch.object(torch.cuda, "synchronize"),
+                    patch.object(torch, "ones"),
+                ):
+                    benchmark.extractVideo(args)
+                if frames:
+                    digest.assert_not_called()
+                else:
+                    digest.assert_called_once_with(args.video)
+                self.assertEqual([call.kwargs["detectorName"] for call in extract.call_args_list],
+                                 ["v1", "v2"])
+                for call in extract.call_args_list:
+                    self.assertEqual(call.kwargs["inputVideoSha256"], None if frames else "source-hash")
+                    self.assertEqual(call.kwargs["batchSize"], 16)
+                    self.assertEqual(call.kwargs["device"], "cuda")
+                    self.assertEqual(call.kwargs["testDurationFrames"], frames or None)
+                    self.assertEqual(call.kwargs["streamTest"], bool(frames))
+                self.assertTrue((Path(temporary) / "300" / "worker.json").is_file())
 
 
 class BundleComparisonTests(unittest.TestCase):
     """Distinguish acceptable score differences from invalid exports."""
 
-    def makeBundle(self, folder, scores=(0.1, 0.2)):
-        """Write a small, internally consistent full-video bundle fixture."""
+    def makeBundle(self, folder, scores=(0.1, 0.2), duration=None):
+        """Write a small full-video or bounded-streaming bundle fixture."""
         folder.mkdir()
         with (folder / "action_units.csv").open("w") as handle:
             writer = csv.writer(handle)
@@ -111,15 +117,21 @@ class BundleComparisonTests(unittest.TestCase):
         writeJsonAtomic(qc, folder / "qc.json")
         manifest = {
             "reused": False,
-            "input_video_identity": {"sha256_scope": "full_file", "sha256": "source"},
+            "input_video_identity": {
+                "sha256_scope": "full_file" if duration is None else "not_computed_for_short_test",
+                "sha256": "source" if duration is None else None,
+            },
             "source_video_file": "recording.avi", "source_video": {"frame_count": 2},
-            "extraction_config": {"test_duration_frames": None, "batch_size": 16},
+            "video": {"frame_count": 2, "start_frame": 0},
+            "extraction_config": {"test_duration_frames": duration, "batch_size": 16},
             "au_columns": ["au01_score"], "model_id": "xgb", "pyfeat_version": "test",
             "torch_version": "test", "torchvision_version": "test",
             "torchcodec_version": "test",
             "action_units_sha256": sha256File(folder / "action_units.csv"),
             "qc_sha256": sha256File(folder / "qc.json"),
         }
+        if duration is not None:
+            manifest["extraction_config"]["test_frame_loading"] = "video"
         writeJsonAtomic(manifest, folder / "manifest.json")
 
     def test_reports_score_differences_without_rejecting_them(self):
@@ -162,12 +174,12 @@ class BundleComparisonTests(unittest.TestCase):
         """Exercise discovery, scheduling, validation, and summary generation."""
         import torch
 
-        def fakeRun(video, folder, gpu, batchSize, threads):
+        def fakeRun(video, folder, gpu, batchSize, threads, frames):
             """Create fresh complete exports for both detectors in each phase."""
             participant = folder / video.participantId
             participant.mkdir()
             for detector in ("v1", "v2"):
-                self.makeBundle(participant / f"py-feat-{detector}")
+                self.makeBundle(participant / f"py-feat-{detector}", duration=frames or None)
             return {"participant": video.participantId, "gpu": gpu}
 
         with tempfile.TemporaryDirectory() as temporary:
@@ -190,12 +202,25 @@ class BundleComparisonTests(unittest.TestCase):
             summary = json.loads((output / "summary.json").read_text())
             plan = json.loads((output / "plan.json").read_text())
             self.assertEqual(plan["phase_order"], ["parallel", "sequential"])
+            self.assertEqual(plan["frames_per_video"], 2000)
             self.assertEqual(summary["source_frames"], 8)
             self.assertEqual(len(summary["comparisons"]), 8)
             self.assertEqual(summary["parallel"]["workers"], 4)
             self.assertEqual(summary["sequential"]["workers"], 1)
             self.assertTrue(all(pair["max_absolute_au_difference"] == 0
                                 for pair in summary["comparisons"].values()))
+
+    def test_bounded_streaming_compares_only_requested_source_frames(self):
+        """A complete two-frame segment from a longer source passes validation."""
+        with tempfile.TemporaryDirectory() as temporary:
+            left, right = Path(temporary) / "serial", Path(temporary) / "parallel"
+            for folder in (left, right):
+                self.makeBundle(folder, duration=2)
+                manifest = json.loads((folder / "manifest.json").read_text())
+                manifest["source_video"]["frame_count"] = 10
+                writeJsonAtomic(manifest, folder / "manifest.json")
+            result = benchmark.compareBundles(left, right)
+        self.assertEqual(result["frames"], 2)
 
 
 if __name__ == "__main__":

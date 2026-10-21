@@ -176,14 +176,14 @@ screen; repeat promising settings and check other
 video segments before choosing a production configuration. A larger batch may
 exceed GPU memory; retain that failure log rather than rebuilding the image.
 
-### Full-video concurrency benchmark
+### Streaming concurrency benchmark
 
-`run_benchmark.sh` compares the **same four complete source videos**, first
-sequentially on one GPU, then concurrently on four GPUs. Both phases export
+`run_benchmark.sh` compares the **first 2,000 frames of the same four videos**,
+first sequentially on one GPU, then concurrently on four GPUs. Both phases export
 **v1 and v2**, with batch size 16, every frame, and eight native CPU threads
 per worker. The job reserves one exclusive GPU node with 32 CPUs for up to
-24 hours. Unlike the short tests, it exercises the normal video-loading path,
-source hashing, and complete export writing; expect hours rather than minutes.
+two hours. Frames are decoded incrementally through Py-Feat's native video
+dataset as each batch requests them; the segment is not preloaded into a tensor.
 The current image works without rebuilding.
 
 ```bash
@@ -196,12 +196,18 @@ original videos are read directly. The launcher starts each participant in a
 fresh process and assigns it one GPU; no two concurrent workers share a GPU.
 Each participant runs v1 then v2. This measures participant-level parallelism;
 keeping models loaded between participants is a possible later optimization.
+Append `--frames 4000` for a longer sample. Shorter videos stop at their end.
+Manifests record the requested test duration, actual analyzed frame count, and
+`test_frame_loading: video`. Source identity uses size/mtime, without hashing
+the entire source video, as in other short tests. For a later whole-video check,
+use `sbatch --time=24:00:00 run_benchmark.sh --frames 0`; this also enables full
+source hashing. A bounded benchmark does not assess whole-video memory growth.
 
 Copy back `slurm-<job-id>.out` and the entire `exports/scaling-<job-id>/` folder.
 Inside `results/`, `plan.json` records settings, sources, GPUs, and code identity;
 `sequential/` and `parallel/` hold standard participant bundles, worker logs,
 per-detector timings, peak worker host memory, and one-second GPU samples.
-`summary.json` validates bundle hashes and full-frame coverage, compares AU
+`summary.json` validates bundle hashes and requested-frame coverage, compares AU
 scores and detections, and reports total throughput speedup and speedup divided
 by four (GPU scaling efficiency). A worker failure fails the job; its log is
 retained. Existing benchmark roots are rejected so outputs cannot be reused
