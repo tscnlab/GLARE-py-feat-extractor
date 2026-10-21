@@ -33,7 +33,8 @@ if [[ ! -f "${CONTAINER_IMAGE}" || ! -r "${CONTAINER_IMAGE}" ]]; then
     exit 2
 fi
 
-output_folder="${PWD}/exports/test-300-${SLURM_JOB_ID}"
+# A sequential benchmark can give each trial its own folder within one job.
+output_folder="${OUTPUT_FOLDER:-${PWD}/exports/test-300-${SLURM_JOB_ID}}"
 mkdir -p "${PWD}/exports"
 # Refuse to reuse an output folder: this job must perform real inference.
 mkdir "${output_folder}"

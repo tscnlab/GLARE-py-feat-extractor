@@ -138,21 +138,41 @@ the Slurm log and both output bundles for checking before benchmarking.
 
 After both smoke tests pass, compare batch sizes on a longer, identical frame
 window. `BATCH_SIZE`, `TEST_START_FRAME`, and `TEST_DURATION_FRAMES` override the
-job's defaults of 8, 0, and 60. For an initial screen, submit three 600-frame
-tests, keeping the 10-CPU request and both detectors unchanged:
+job's defaults of 8, 0, and 60. For an initial screen, submit one allocation
+that runs three 600-frame tests sequentially on GPU 0. Keep the 10-CPU request
+and both detectors unchanged:
 
 ```bash
+DATA_ROOT=/path/to/face-video-root \
+sbatch <<'JOB'
+#!/bin/bash
+#SBATCH --job-name=GLARE-pyfeat-benchmark
+#SBATCH --partition=gpu
+#SBATCH --exclusive
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=10
+#SBATCH --time=01:00:00
+#SBATCH --output=slurm-%j.out
+set -euo pipefail
+export DEVICE=cuda
+export CONTAINER_IMAGE="${PWD}/GLARE-py-feat-extractor.sif"
+export TEST_START_FRAME=0
+export TEST_DURATION_FRAMES=600
+export APPTAINERENV_CUDA_VISIBLE_DEVICES=0
 for batch_size in 8 16 32; do
-    DATA_ROOT=/path/to/face-video-root DEVICE=cuda \
-    CONTAINER_IMAGE=GLARE-py-feat-extractor.sif \
-    BATCH_SIZE="$batch_size" TEST_DURATION_FRAMES=600 \
-    sbatch --partition=gpu --exclusive run.sh
+    BATCH_SIZE="$batch_size" \
+    OUTPUT_FOLDER="${PWD}/exports/benchmark-300-${SLURM_JOB_ID}-b${batch_size}" \
+    bash run.sh
 done
+JOB
 ```
 
-Each job retains its own output folder and logs the batch size and frame window.
-Return all three logs and output bundles to compare timing, detection counts,
-and AU scores. This is a first screen; repeat promising settings and check other
+`OUTPUT_FOLDER` gives each trial a fresh output folder. All trials share one
+Slurm log, with a separate extraction time for each batch size. The node remains
+exclusively allocated, and only GPU 0 is used. Return the log and all output
+bundles to compare timing, detection counts, and AU scores. This is a first
+screen; repeat promising settings and check other
 video segments before choosing a production configuration. A larger batch may
 exceed GPU memory; retain that failure log rather than rebuilding the image.
 
