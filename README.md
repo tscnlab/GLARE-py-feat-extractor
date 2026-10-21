@@ -92,6 +92,22 @@ detection counts. A segment without a visible face can legitimately have
 missing detections. Share the Slurm log and both QC files before choosing
 benchmark settings; this smoke test is not a throughput benchmark.
 
+After the CPU test, check GPU compatibility using the same image and frame
+window. Nyx's reported `gpu` partition has no configured GPU GRES, so request
+an exclusive node there for this first test rather than specifying `--gres`:
+
+```bash
+DATA_ROOT=/path/to/face-video-root DEVICE=cuda \
+CONTAINER_IMAGE=GLARE-py-feat-extractor.sif \
+sbatch --partition=gpu --exclusive run.sh
+```
+
+CUDA mode adds Apptainer's `--nv`, logs `nvidia-smi`, and tests a CUDA kernel
+inside the image before extraction. An unsupported GPU/driver fails the job;
+the extractor does not fall back to CPU. This reserves a whole GPU node for
+the short compatibility test, not a measured production allocation. Return
+the Slurm log and both output bundles for checking before benchmarking.
+
 ## Input layout
 
 Each participant must have exactly one supported video. Extensions are

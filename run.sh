@@ -12,6 +12,13 @@ set -euo pipefail
 
 : "${DATA_ROOT:?Set DATA_ROOT to the participant face-video root}"
 CONTAINER_IMAGE="${CONTAINER_IMAGE:-GLARE-py-feat-extractor.sif}"
+DEVICE="${DEVICE:-cpu}"
+apptainer_options=(--cleanenv)
+case "${DEVICE}" in
+    cpu) ;;
+    cuda) apptainer_options+=(--nv) ;;
+    *) printf 'DEVICE must be cpu or cuda\n' >&2; exit 2 ;;
+esac
 output_folder="${PWD}/exports/test-300-${SLURM_JOB_ID}"
 mkdir -p "${PWD}/exports"
 # Refuse to reuse an output folder: this job must perform real inference.
@@ -24,14 +31,30 @@ export APPTAINERENV_MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 export APPTAINERENV_OPENBLAS_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 export APPTAINERENV_NUMEXPR_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 
-printf 'Image: %s\nOutput: %s\n' "${CONTAINER_IMAGE}" "${output_folder}"
+printf 'Image: %s\nDevice: %s\nOutput: %s\n' "${CONTAINER_IMAGE}" "${DEVICE}" "${output_folder}"
+if [[ "${DEVICE}" == cuda ]]; then
+    # Inspect the host driver and verify an actual CUDA kernel in the image.
+    srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" nvidia-smi
+    srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
+        apptainer exec "${apptainer_options[@]}" "${CONTAINER_IMAGE}" \
+        /app/.venv/bin/python -c '
+import torch
+print("PyTorch:", torch.__version__, "CUDA build:", torch.version.cuda, flush=True)
+print("CUDA available:", torch.cuda.is_available(), flush=True)
+print("GPU:", torch.cuda.get_device_properties(0), flush=True)
+value = torch.ones(1, device="cuda") + 1
+torch.cuda.synchronize()
+print("CUDA kernel result:", value.item(), flush=True)
+'
+fi
+
 time srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
-    apptainer exec --cleanenv \
+    apptainer exec "${apptainer_options[@]}" \
     --bind "${PWD}:/workspace:ro" \
     --bind "${DATA_ROOT}:/data:ro" \
     --bind "${output_folder}:/exports" \
     "${CONTAINER_IMAGE}" \
     /app/.venv/bin/python /workspace/extract_action_units.py \
     --data-folder /data/300 --output-folder /exports \
-    --outputs v1 v2 --device cpu --batch-size 8 \
+    --outputs v1 v2 --device "${DEVICE}" --batch-size 8 \
     --test-start-frame 0 --test-duration-frames 60
