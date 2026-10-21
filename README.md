@@ -69,6 +69,29 @@ CPU during building; no GPU or input video is needed. Py-Feat stores models
 inside the installed `feat/resources` directory. `HF_HUB_OFFLINE=1` uses those
 cached files at runtime. Add `--nv` to Apptainer for CUDA jobs.
 
+### First cluster test (Nyx)
+
+From the repository root, submit a short CPU run of v1 and v2 on participant
+300. Set the face-video root and image path for your cluster:
+
+```bash
+DATA_ROOT=/path/to/face-video-root \
+CONTAINER_IMAGE=GLARE-py-feat-extractor.sif sbatch run.sh
+```
+
+`run.sh` requests one task, 10 CPUs, and one hour on `compute`. It processes
+the first 60 frames with batch size 8, using the current checkout and the
+image's dependencies and models. It limits native thread pools to the CPU
+request without assuming Nyx enforces CPU binding. Each job writes a fresh
+`exports/test-300-<job-id>/300/` folder and logs to `slurm-<job-id>.out`.
+
+A successful test creates `py-feat-v1/` and `py-feat-v2/`, each containing
+`action_units.csv`, `qc.json`, and `manifest.json`. Check 60 sampled frames
+in each QC file (if the input has at least 60 frames) and inspect face
+detection counts. A segment without a visible face can legitimately have
+missing detections. Share the Slurm log and both QC files before choosing
+benchmark settings; this smoke test is not a throughput benchmark.
+
 ## Input layout
 
 Each participant must have exactly one supported video. Extensions are

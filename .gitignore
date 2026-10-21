@@ -8,3 +8,6 @@ __pycache__/
 .pytest_cache/
 .coverage
 *.sif
+exports/
+slurm-*.out
+slurm-*.err
