@@ -12,8 +12,9 @@ dependencies = [
   "opencv-contrib-python==4.10.0.84",
   "pandas==3.0.3",
   "py-feat==2.0.3",
-  "torch==2.13.0",
-  "torchvision==0.28.0",
+  "torch==2.11.0",
+  "torchvision==0.26.0",
+  "torchcodec==0.11.1",
 ]
 
 [tool.setuptools.packages.find]
@@ -24,3 +25,15 @@ py-modules = ["extract_action_units"]
 
 [tool.uv]
 required-version = ">=0.12.20,<0.13"
+
+# Nyx's 570-series driver supports CUDA 12.8, not the CUDA 13 PyPI builds.
+# Other platforms use their normal PyPI wheels for these same package versions.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+torchcodec = [{ index = "pytorch-cu128", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

@@ -19,4 +19,6 @@ From: ghcr.io/astral-sh/uv:0.12.20-python3.13-trixie-slim
     cd /app
     # Install dependencies only; extraction code runs from the host checkout.
     uv sync --locked --no-install-project --no-cache
+    # Check the CUDA wheel selection without requiring a GPU during building.
+    .venv/bin/python -c 'import torch; assert torch.version.cuda == "12.8", torch.version.cuda'
     .venv/bin/python install_models.py

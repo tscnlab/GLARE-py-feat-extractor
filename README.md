@@ -54,6 +54,24 @@ Build on Linux from the repository root:
 apptainer build --fakeroot pyfeat.sif Apptainer.def
 ```
 
+Linux uses PyTorch 2.11.0, torchvision 0.26.0, and TorchCodec 0.11.1 from the
+official CUDA 12.8 wheel index, matching Nyx's 570-series NVIDIA driver.
+The build checks the selected CUDA version without needing a GPU. Other
+platforms use PyPI wheels for the same pinned package versions.
+
+Rebuild after pulling this dependency change; updating the checkout alone
+does not replace packages inside an existing SIF. Keep the old image while
+testing the new one:
+
+```bash
+apptainer build --fakeroot GLARE-py-feat-extractor-cu128.sif Apptainer.def
+```
+
+Repeat the short CPU and GPU tests with this new image before benchmarking.
+The earlier CPU test used PyTorch 2.13.0, so its timings and scores are a
+separate software baseline. The Py-Feat version, model selection, and extraction
+settings are unchanged.
+
 Run the current checkout using the image's Python environment. Bind your input
 and output directories as needed:
 
