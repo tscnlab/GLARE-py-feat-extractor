@@ -7,12 +7,15 @@
 #SBATCH --partition=compute
 #SBATCH --output=slurm-%j.out
 
-# Smoke-test both AU detectors on 60 source frames before performance tuning.
+# Test both AU detectors on the same frame window; defaults are a smoke test.
 set -euo pipefail
 
 : "${DATA_ROOT:?Set DATA_ROOT to the participant face-video root}"
 CONTAINER_IMAGE="${CONTAINER_IMAGE:-GLARE-py-feat-extractor.sif}"
 DEVICE="${DEVICE:-cpu}"
+BATCH_SIZE="${BATCH_SIZE:-8}"
+TEST_START_FRAME="${TEST_START_FRAME:-0}"
+TEST_DURATION_FRAMES="${TEST_DURATION_FRAMES:-60}"
 apptainer_options=(--cleanenv)
 case "${DEVICE}" in
     cpu) ;;
@@ -43,6 +46,8 @@ export APPTAINERENV_OPENBLAS_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 export APPTAINERENV_NUMEXPR_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
 
 printf 'Image: %s\nDevice: %s\nOutput: %s\n' "${CONTAINER_IMAGE}" "${DEVICE}" "${output_folder}"
+printf 'Batch size: %s\nStart frame: %s\nFrame count: %s\n' \
+    "${BATCH_SIZE}" "${TEST_START_FRAME}" "${TEST_DURATION_FRAMES}"
 if [[ "${DEVICE}" == cuda ]]; then
     # Inspect the host driver and verify an actual CUDA kernel in the image.
     srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" nvidia-smi
@@ -67,5 +72,6 @@ time srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
     "${CONTAINER_IMAGE}" \
     /app/.venv/bin/python /workspace/extract_action_units.py \
     --data-folder /data/300 --output-folder /exports \
-    --outputs v1 v2 --device "${DEVICE}" --batch-size 8 \
-    --test-start-frame 0 --test-duration-frames 60
+    --outputs v1 v2 --device "${DEVICE}" --batch-size "${BATCH_SIZE}" \
+    --test-start-frame "${TEST_START_FRAME}" \
+    --test-duration-frames "${TEST_DURATION_FRAMES}"

@@ -134,6 +134,28 @@ the extractor does not fall back to CPU. This reserves a whole GPU node for
 the short compatibility test, not a measured production allocation. Return
 the Slurm log and both output bundles for checking before benchmarking.
 
+### Initial GPU batch-size comparison
+
+After both smoke tests pass, compare batch sizes on a longer, identical frame
+window. `BATCH_SIZE`, `TEST_START_FRAME`, and `TEST_DURATION_FRAMES` override the
+job's defaults of 8, 0, and 60. For an initial screen, submit three 600-frame
+tests, keeping the 10-CPU request and both detectors unchanged:
+
+```bash
+for batch_size in 8 16 32; do
+    DATA_ROOT=/path/to/face-video-root DEVICE=cuda \
+    CONTAINER_IMAGE=GLARE-py-feat-extractor.sif \
+    BATCH_SIZE="$batch_size" TEST_DURATION_FRAMES=600 \
+    sbatch --partition=gpu --exclusive run.sh
+done
+```
+
+Each job retains its own output folder and logs the batch size and frame window.
+Return all three logs and output bundles to compare timing, detection counts,
+and AU scores. This is a first screen; repeat promising settings and check other
+video segments before choosing a production configuration. A larger batch may
+exceed GPU memory; retain that failure log rather than rebuilding the image.
+
 ## Input layout
 
 Each participant must have exactly one supported video. Extensions are
