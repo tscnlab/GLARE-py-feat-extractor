@@ -58,6 +58,10 @@ Linux uses PyTorch 2.11.0, torchvision 0.26.0, and TorchCodec 0.11.1 from the
 official CUDA 12.8 wheel index, matching Nyx's 570-series NVIDIA driver.
 The build checks the selected CUDA version without needing a GPU. Other
 platforms use PyPI wheels for the same pinned package versions.
+TorchCodec's CUDA build also requires NVIDIA NPP. The locked CUDA toolkit
+`npp` extra supplies it, and the definition registers its library directory
+with `ldconfig` so it is available during building and extraction. The build
+checks that TorchCodec imports before downloading models.
 
 Rebuild after pulling this dependency change; updating the checkout alone
 does not replace packages inside an existing SIF. Keep the old image while

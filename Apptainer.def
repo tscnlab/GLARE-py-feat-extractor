@@ -19,6 +19,9 @@ From: ghcr.io/astral-sh/uv:0.12.20-python3.13-trixie-slim
     cd /app
     # Install dependencies only; extraction code runs from the host checkout.
     uv sync --locked --no-install-project --no-cache
-    # Check the CUDA wheel selection without requiring a GPU during building.
-    .venv/bin/python -c 'import torch; assert torch.version.cuda == "12.8", torch.version.cuda'
+    # Make the wheel-provided NPP libraries discoverable during build and runtime.
+    .venv/bin/python -c 'from importlib.metadata import distribution; print(distribution("nvidia-npp-cu12").locate_file("nvidia/npp/lib"))' > /etc/ld.so.conf.d/nvidia-npp.conf
+    ldconfig
+    # Check CUDA selection and TorchCodec's native dependencies before downloads.
+    .venv/bin/python -c 'import torch; assert torch.version.cuda == "12.8", torch.version.cuda; from torchcodec.decoders import VideoDecoder'
     .venv/bin/python install_models.py

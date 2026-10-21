@@ -186,6 +186,9 @@ cusolver = [
 cusparse = [
     { name = "nvidia-cusparse-cu12" },
 ]
+npp = [
+    { name = "nvidia-npp-cu12" },
+]
 nvjitlink = [
     { name = "nvidia-nvjitlink-cu12" },
 ]
@@ -270,6 +273,7 @@ name = "glare-py-feat-extractor"
 version = "0.3.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cuda-toolkit", extra = ["npp"], marker = "sys_platform == 'linux'" },
     { name = "opencv-contrib-python" },
     { name = "pandas" },
     { name = "py-feat" },
@@ -283,6 +287,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cuda-toolkit", extras = ["npp"], marker = "sys_platform == 'linux'", specifier = "==12.8.1" },
     { name = "opencv-contrib-python", specifier = "==4.10.0.84" },
     { name = "pandas", specifier = "==3.0.3" },
     { name = "py-feat", specifier = "==2.0.3" },
@@ -874,6 +879,15 @@ source = { registry = "https://pypi.org/simple" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/08/c4/120d2dfd92dff2c776d68f361ff8705fdea2ca64e20b612fab0fd3f581ac/nvidia_nccl_cu12-2.28.9-py3-none-manylinux_2_18_aarch64.whl", hash = "sha256:50a36e01c4a090b9f9c47d92cec54964de6b9fcb3362d0e19b8ffc6323c21b60", size = 296766525, upload-time = "2025-11-18T05:49:16.094Z" },
     { url = "https://files.pythonhosted.org/packages/4a/4e/44dbb46b3d1b0ec61afda8e84837870f2f9ace33c564317d59b70bc19d3e/nvidia_nccl_cu12-2.28.9-py3-none-manylinux_2_18_x86_64.whl", hash = "sha256:485776daa8447da5da39681af455aa3b2c2586ddcf4af8772495e7c532c7e5ab", size = 296782137, upload-time = "2025-11-18T05:49:34.248Z" },
+]
+
+[[package]]
+name = "nvidia-npp-cu12"
+version = "12.3.3.100"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/12/a9/a4d310fc837506889274c45b3b2fa43679427aec3f059fffbda020b7901d/nvidia_npp_cu12-12.3.3.100-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:99c4f8f268425341963464f1e9d881e7992a41e7110234c7e407f8fe2184be3d", size = 212721871, upload-time = "2025-03-07T01:48:35.168Z" },
+    { url = "https://files.pythonhosted.org/packages/62/6b/7f069c727e8d7d3de567900c8709359446dafb43a35e8aaa405c5c75c21f/nvidia_npp_cu12-12.3.3.100-py3-none-manylinux_2_27_x86_64.whl", hash = "sha256:91ac71ed5455035d640bec51ccfebe2a81623d007b37f2f24c55db22a7a7f67f", size = 213198814, upload-time = "2025-03-07T01:48:59.446Z" },
 ]
 
 [[package]]
