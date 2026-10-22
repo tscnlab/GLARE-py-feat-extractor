@@ -1,6 +1,7 @@
 """Tests for release identification and dirty-tree provenance."""
 
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -11,6 +12,15 @@ from facsPipeline import __version__
 
 class ProvenanceTests(unittest.TestCase):
     """Verify clean release recognition and development fingerprints."""
+
+    def test_package_metadata_and_lock_match_python_version(self):
+        """Keep the source and locked package versions aligned for release tags."""
+        root = provenance.projectRoot
+        project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+        lock = tomllib.loads((root / "uv.lock").read_text())
+        own_package = next(item for item in lock["package"] if item["name"] == project["name"])
+        self.assertEqual(project["version"], __version__)
+        self.assertEqual(own_package["version"], __version__)
 
     def test_clean_version_tag_is_a_verified_release(self):
         """A clean matching tag and lockfile form verified provenance."""

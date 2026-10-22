@@ -270,7 +270,7 @@ wheels = [
 
 [[package]]
 name = "glare-py-feat-extractor"
-version = "0.3.0"
+version = "0.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "cuda-toolkit", extra = ["npp"], marker = "sys_platform == 'linux'" },

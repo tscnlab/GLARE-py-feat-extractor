@@ -335,6 +335,12 @@ across all requested bundles.
 
 ## Verified final extractions
 
+Use the corrected **v0.4.1** cohort-run snapshot. The historical `v0.4.0` tag
+still points to source reporting 0.3.0 and cannot pass the matching-tag guard.
+The corrected snapshot aligns Python/package/lockfile versions; no extraction
+settings or model dependencies changed, and the source-bound image does not
+need rebuilding. Keep existing tags unchanged when issuing a correction.
+
 Every export records an `extractor_release` block. It is sufficient to identify
 the exact commit even during development, including a fingerprint of uncommitted
 changes. For final research exports, use a clean, version-tagged checkout and

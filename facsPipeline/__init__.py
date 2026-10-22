@@ -1,3 +1,3 @@
 """Public package metadata for GLARE Py-Feat extraction."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.1"
