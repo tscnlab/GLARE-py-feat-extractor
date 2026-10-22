@@ -11,3 +11,6 @@ __pycache__/
 exports/
 slurm-*.out
 slurm-*.err
+
+# Convenience HTML rendering; Rmd, Markdown, and input tables are versioned.
+docs/benchmarks.html

@@ -42,6 +42,6 @@ srun --ntasks=1 --cpus-per-task=32 \
     --bind "${DATA_ROOT}:/data:ro" \
     --bind "${output_folder}:/exports" \
     "${CONTAINER_IMAGE}" \
-    /app/.venv/bin/python /workspace/benchmark_parallel.py run \
+    /app/.venv/bin/python /workspace/benchmarks/benchmark_parallel.py run \
     --data-folder /data --output-folder /exports/results \
     --batch-size 16 --threads 8 "$@"

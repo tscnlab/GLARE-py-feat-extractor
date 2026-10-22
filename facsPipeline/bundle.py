@@ -102,7 +102,11 @@ def normalizePredictions(predictions, frameCount, frameStep, frameOffset=0):
     if frameStep < 1:
         raise ValueError("frameStep must be at least 1")
 
-    data = predictions.copy()
+    # Py-Feat returns a wide Fex subclass. Retain only export inputs in a plain
+    # DataFrame: landmarks, embeddings, and their metadata are not needed here.
+    data = pd.DataFrame(predictions, copy=False)
+    columns = [name for name in ("frame", "FaceScore", *auColumns) if name in data]
+    data = data.loc[:, columns].copy()
     if len(data) and "frame" not in data.columns:
         raise ValueError("Py-Feat output is missing the frame column")
 
@@ -116,48 +120,37 @@ def normalizePredictions(predictions, frameCount, frameStep, frameOffset=0):
     frames = list(range(0, frameCount, frameStep)) if frameCount else observedFrames
     frames = sorted(set(frames).union(observedFrames))
 
-    rows = []
-    for frameIndex in frames:
-        frameData = data[data["frame"] == frameIndex].copy() if len(data) else data.copy()
-        if len(frameData):
-            faceScores = pd.to_numeric(frameData["FaceScore"], errors="coerce")
-            faces = frameData[faceScores.gt(0)].copy()
-        else:
-            faces = frameData
-        faceCount = len(faces)
-        selectedFace = None
-
-        if faceCount:
-            faces = faces.sort_values("FaceScore", ascending=False, kind="stable")
-            selectedFace = faces.iloc[0]
-
-        sourceFrameIndex = frameOffset + frameIndex
-        row = {
-            "frame_index": int(sourceFrameIndex),
-            "face_detected": selectedFace is not None,
-            "face_count": faceCount,
-            "face_selection_status": (
-                "no_face"
-                if selectedFace is None
-                else "single_face"
-                if faceCount == 1
-                else "highest_confidence"
-            ),
-            "face_score": (
-                float(selectedFace.get("FaceScore"))
-                if selectedFace is not None and pd.notna(selectedFace.get("FaceScore"))
-                else None
-            ),
-        }
-
-        for auColumn in auColumns:
-            value = selectedFace.get(auColumn) if selectedFace is not None else None
-            row[f"{auColumn.lower()}_score"] = (
-                float(value) if value is not None and pd.notna(value) else None
-            )
-        rows.append(row)
-
-    return pd.DataFrame(rows)
+    if not frames:
+        return pd.DataFrame()
+    if len(data):
+        scores = pd.to_numeric(data["FaceScore"], errors="coerce")
+        faces = data.loc[scores.gt(0)]
+        counts = faces.groupby("frame", sort=False).size().reindex(frames, fill_value=0)
+        # One stable sort preserves the original prediction order on ties.
+        # Unlike repeated frame masks, this does not rescan all predictions
+        # for every source frame. Sort the original scores as before.
+        selected = faces.sort_values("FaceScore", ascending=False, kind="stable")
+        selected = selected.drop_duplicates("frame").set_index("frame")
+    else:
+        counts = pd.Series(0, index=frames)
+        selected = pd.DataFrame()
+    selected = selected.reindex(index=frames, columns=["FaceScore", *auColumns])
+    result = pd.DataFrame({
+        "frame_index": [int(frameOffset + frame) for frame in frames],
+        "face_detected": counts.to_numpy() > 0,
+        "face_count": counts.to_numpy(),
+        "face_selection_status": [
+            "no_face" if count == 0 else "single_face" if count == 1 else "highest_confidence"
+            for count in counts
+        ],
+    })
+    for source, target in [("FaceScore", "face_score"),
+                           *((name, f"{name.lower()}_score") for name in auColumns)]:
+        # Match the previous float/None conversion, including blank AU scores.
+        result[target] = selected[source].map(
+            lambda value: float(value) if pd.notna(value) else None,
+        ).tolist()
+    return result
 
 
 def buildQc(data):

@@ -10,7 +10,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-import benchmark_parallel as benchmark
+from benchmarks import benchmark_parallel as benchmark
+from facsPipeline import parallel
 from facsPipeline.batch import ParticipantVideo
 from facsPipeline.bundle import sha256File, writeJsonAtomic
 
@@ -24,7 +25,7 @@ class WorkerTests(unittest.TestCase):
         lock = threading.Lock()
         assigned = []
 
-        def fakeRun(video, folder, gpu, batchSize, threads, frames):
+        def fakeRun(video, folder, gpu, batchSize, threads, frames, **options):
             """Hold each task until all four GPU assignments are active."""
             with lock:
                 assigned.append(gpu)
@@ -34,10 +35,10 @@ class WorkerTests(unittest.TestCase):
         videos = [ParticipantVideo(str(i), Path(f"{i}.avi")) for i in range(4)]
         with (
             tempfile.TemporaryDirectory() as temporary,
-            patch.object(benchmark, "runVideo", side_effect=fakeRun),
-            patch.object(benchmark.subprocess, "Popen") as monitor,
+            patch.object(parallel, "runVideo", side_effect=fakeRun),
+            patch.object(parallel.subprocess, "Popen") as monitor,
         ):
-            result = benchmark.runPhase(videos, Path(temporary) / "parallel", 4, 16, 8)
+            result = parallel.runPhase(videos, Path(temporary) / "parallel", 4, 16, 8)
         self.assertEqual(sorted(assigned), [0, 1, 2, 3])
         self.assertEqual(len(result["videos"]), 4)
         monitor.return_value.terminate.assert_called_once()
@@ -52,12 +53,12 @@ class WorkerTests(unittest.TestCase):
                 """Return a worker report without starting CUDA inference."""
                 writeJsonAtomic({"participant": "300"}, root / "300" / "worker.json")
 
-            with patch.object(benchmark.subprocess, "run", side_effect=fakeRun) as run:
-                benchmark.runVideo(video, root, 3, 16, 8)
+            with patch.object(parallel.subprocess, "run", side_effect=fakeRun) as run:
+                parallel.runVideo(video, root, 3, 16, 8)
             command = run.call_args.args[0]
             env = run.call_args.kwargs["env"]
             self.assertEqual(env["CUDA_VISIBLE_DEVICES"], "3")
-            self.assertTrue(all(env[name] == "8" for name in benchmark.THREAD_VARIABLES))
+            self.assertTrue(all(env[name] == "8" for name in parallel.THREAD_VARIABLES))
             self.assertIn(str(video.videoPath), command)
             self.assertIn("worker", command)
             self.assertNotIn("--test-duration-frames", command)
@@ -68,15 +69,19 @@ class WorkerTests(unittest.TestCase):
         """Both detectors share a full-source hash or receive streaming bounds."""
         import torch
 
-        for frames in (0, 2000):
-            with self.subTest(frames=frames), tempfile.TemporaryDirectory() as temporary:
+        for frames, resume in ((0, False), (2000, False), (0, True)):
+            with self.subTest(frames=frames, resume=resume), tempfile.TemporaryDirectory() as temporary:
                 args = argparse.Namespace(video=Path(temporary) / "recording.avi",
                                           participant="300", output_folder=Path(temporary),
-                                          batch_size=16, frames=frames)
+                                          batch_size=16, frames=frames, resume=resume)
+                if resume:
+                    completed = Path(temporary) / "300/py-feat-v1/manifest.json"
+                    completed.parent.mkdir(parents=True)
+                    completed.touch()
                 with (
-                    patch("facsPipeline.extraction.extractBundle") as extract,
-                    patch.object(benchmark, "sha256File", return_value="source-hash") as digest,
-                    patch.object(benchmark, "getExtractorProvenance", return_value={}),
+                    patch("facsPipeline.extraction.extractBundle", return_value={"reused": False}) as extract,
+                    patch.object(parallel, "sha256File", return_value="source-hash") as digest,
+                    patch.object(parallel, "getExtractorProvenance", return_value={}),
                     patch.dict(os.environ, {"CUDA_VISIBLE_DEVICES": "2"}),
                     patch.object(torch.cuda, "is_available", return_value=True),
                     patch.object(torch.cuda, "get_device_properties",
@@ -84,7 +89,7 @@ class WorkerTests(unittest.TestCase):
                     patch.object(torch.cuda, "synchronize"),
                     patch.object(torch, "ones"),
                 ):
-                    benchmark.extractVideo(args)
+                    parallel.extractVideo(args)
                 if frames:
                     digest.assert_not_called()
                 else:
@@ -97,6 +102,7 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual(call.kwargs["device"], "cuda")
                     self.assertEqual(call.kwargs["testDurationFrames"], frames or None)
                     self.assertEqual(call.kwargs["streamTest"], bool(frames))
+                    self.assertEqual(call.kwargs["overwrite"], resume and call.kwargs["detectorName"] == "v2")
                 self.assertTrue((Path(temporary) / "300" / "worker.json").is_file())
 
 
@@ -174,7 +180,7 @@ class BundleComparisonTests(unittest.TestCase):
         """Exercise discovery, scheduling, validation, and summary generation."""
         import torch
 
-        def fakeRun(video, folder, gpu, batchSize, threads, frames):
+        def fakeRun(video, folder, gpu, batchSize, threads, frames, **options):
             """Create fresh complete exports for both detectors in each phase."""
             participant = folder / video.participantId
             participant.mkdir()
@@ -193,8 +199,8 @@ class BundleComparisonTests(unittest.TestCase):
                 patch.object(torch.cuda, "device_count", return_value=4),
                 patch.object(torch.cuda, "get_device_properties", return_value="test GPU"),
                 patch.object(benchmark, "getExtractorProvenance", return_value={}),
-                patch.object(benchmark, "runVideo", side_effect=fakeRun),
-                patch.object(benchmark.subprocess, "Popen"),
+                patch.object(parallel, "runVideo", side_effect=fakeRun),
+                patch.object(parallel.subprocess, "Popen"),
                 patch("builtins.print"),
             ):
                 benchmark.main(["run", "--data-folder", str(root / "data"),

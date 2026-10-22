@@ -1,149 +1,20 @@
 """Compare one and four GPU workers using bounded, incrementally decoded video."""
 
 import argparse
-from concurrent.futures import as_completed, ThreadPoolExecutor
 import csv
 from itertools import zip_longest
 import json
 import math
 import os
 from pathlib import Path
-import queue
-import resource
-import subprocess
 import sys
-import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from facsPipeline.parallel import runPhase
 from facsPipeline.batch import discoverParticipantVideos
 from facsPipeline.bundle import sha256File, utcNow, writeJsonAtomic
 from facsPipeline.provenance import getExtractorProvenance
-
-
-THREAD_VARIABLES = (
-    "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-    "NUMEXPR_NUM_THREADS",
-)
-
-
-def extractVideo(args):
-    """Extract both detector bundles in this isolated GPU worker.
-
-    ``args`` supplies the source, participant, batch size, and output root.
-    Write standard bundles plus worker timing and peak host-memory metrics.
-    """
-    from facsPipeline.extraction import extractBundle
-    import torch
-
-    if not torch.cuda.is_available():
-        raise RuntimeError("The benchmark requires CUDA; CPU fallback is disabled")
-    # CUDA_VISIBLE_DEVICES maps the worker's assigned physical GPU to cuda:0.
-    torch.ones(1, device="cuda").add_(1)
-    torch.cuda.synchronize()
-    gpu = torch.cuda.get_device_properties(0)
-    print(f"Participant {args.participant}: GPU {gpu.uuid}, "
-          f"CUDA_VISIBLE_DEVICES={os.environ['CUDA_VISIBLE_DEVICES']}", flush=True)
-    provenance = getExtractorProvenance()
-    # Bounded tests identify the source by size/mtime, matching existing short
-    # tests. Avoid reading the entire source just to benchmark its first frames.
-    sourceHash = sha256File(args.video) if args.frames == 0 else None
-    durations = {}
-    for detector in ("v1", "v2"):
-        started = time.perf_counter()
-        extractBundle(
-            args.video,
-            args.output_folder / args.participant / f"py-feat-{detector}",
-            detectorName=detector,
-            device="cuda",
-            batchSize=args.batch_size,
-            inputVideoSha256=sourceHash,
-            extractorProvenance=provenance,
-            testDurationFrames=args.frames or None,
-            streamTest=args.frames > 0,
-        )
-        durations[detector] = time.perf_counter() - started
-    usage = resource.getrusage(resource.RUSAGE_SELF)
-    writeJsonAtomic({
-        "participant": args.participant,
-        "gpu": gpu.name,
-        "gpu_uuid": str(gpu.uuid),
-        "cuda_visible_devices": os.environ["CUDA_VISIBLE_DEVICES"],
-        "detector_seconds": durations,
-        "cpu_seconds": usage.ru_utime + usage.ru_stime,
-        "peak_host_memory_bytes": int(
-            usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
-        ),
-    }, args.output_folder / args.participant / "worker.json")
-
-
-def runVideo(video, folder, gpu, batchSize, threads, frames=2000):
-    """Run one participant in a fresh interpreter and return elapsed metrics."""
-    environment = os.environ.copy()
-    environment["CUDA_VISIBLE_DEVICES"] = str(gpu)
-    environment["PYTHONUNBUFFERED"] = "1"
-    environment.update({name: str(threads) for name in THREAD_VARIABLES})
-    command = [
-        sys.executable, str(Path(__file__).resolve()), "worker",
-        "--video", str(video.videoPath),
-        "--participant", video.participantId,
-        "--output-folder", str(folder),
-        "--batch-size", str(batchSize),
-        "--frames", str(frames),
-    ]
-    started = time.perf_counter()
-    with (folder / f"{video.participantId}.log").open("w") as log:
-        subprocess.run(command, env=environment, stdout=log,
-                       stderr=subprocess.STDOUT, check=True)
-    metrics = json.loads(
-        (folder / video.participantId / "worker.json").read_text()
-    )
-    metrics["wall_seconds"] = time.perf_counter() - started
-    return metrics
-
-
-def runPhase(videos, folder, workers, batchSize, threads, frames=2000):
-    """Time the same video workload with bounded workers and unique GPUs.
-
-    Save per-video metrics and one-second GPU utilization/memory samples.
-    Worker failure propagates after already-running workers finish.
-    """
-    folder.mkdir()
-    availableGpus = queue.Queue()
-    for gpu in range(workers):
-        availableGpus.put(gpu)
-
-    def runAssignedVideo(video):
-        """Borrow one GPU for the whole participant and return it afterward."""
-        gpu = availableGpus.get()
-        try:
-            return runVideo(video, folder, gpu, batchSize, threads, frames)
-        finally:
-            availableGpus.put(gpu)
-
-    with (folder / "gpu.csv").open("w") as gpuLog:
-        monitor = subprocess.Popen([
-            "nvidia-smi",
-            "--query-gpu=timestamp,index,uuid,utilization.gpu,memory.used,memory.total",
-            "--format=csv", "--loop=1",
-        ], stdout=gpuLog, stderr=subprocess.STDOUT)
-        started = time.perf_counter()
-        try:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                futures = [pool.submit(runAssignedVideo, video) for video in videos]
-                try:
-                    metrics = [future.result() for future in as_completed(futures)]
-                except BaseException:
-                    for future in futures:
-                        future.cancel()
-                    raise
-            elapsed = time.perf_counter() - started
-        finally:
-            monitor.terminate()
-            monitor.wait()
-    result = {"workers": workers, "wall_seconds": elapsed,
-              "videos": sorted(metrics, key=lambda item: item["participant"])}
-    writeJsonAtomic(result, folder / "timing.json")
-    print(f"{folder.name}: {elapsed:.2f} seconds", flush=True)
-    return result
 
 
 def compareBundles(sequential, parallel):
@@ -264,7 +135,8 @@ def benchmark(args):
     phases = {}
     for phase in plan["phase_order"]:
         phases[phase] = runPhase(videos, folder / phase, 1 if phase == "sequential" else 4,
-                                 args.batch_size, args.threads, args.frames)
+                                 args.batch_size, args.threads, args.frames,
+                                 expectedSource=plan["extractor_release"].get("source_fingerprint"))
     sequential, parallel = phases["sequential"], phases["parallel"]
     comparisons = {}
     for participant in ids:
@@ -301,10 +173,7 @@ def main(arguments=None):
     controller.add_argument("--threads", type=int, default=8)
     controller.add_argument("--parallel-first", action="store_true",
                             help="Reverse phase order to check cache/order effects")
-    worker = modes.add_parser("worker", help="Internal: extract one assigned video")
-    worker.add_argument("--video", type=Path, required=True)
-    worker.add_argument("--participant", required=True)
-    for mode in (controller, worker):
+    for mode in (controller,):
         mode.add_argument("--output-folder", type=Path, required=True)
         mode.add_argument("--batch-size", type=int, default=16)
         mode.add_argument("--frames", type=int, default=2000,
@@ -312,10 +181,7 @@ def main(arguments=None):
     args = parser.parse_args(arguments)
     if args.batch_size < 1 or args.frames < 0 or (args.mode == "run" and args.threads < 1):
         parser.error("batch size/threads must be positive; frames must be nonnegative")
-    if args.mode == "worker":
-        extractVideo(args)
-    else:
-        benchmark(args)
+    benchmark(args)
 
 
 if __name__ == "__main__":

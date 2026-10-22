@@ -1,78 +1,67 @@
 #!/bin/bash -l
-#SBATCH --job-name=GLARE-pyfeat-test
+#SBATCH --job-name=GLARE-pyfeat-full
 #SBATCH --nodes=1
-#SBATCH --ntasks=1
-#SBATCH --cpus-per-task=10
-#SBATCH --time=01:00:00
-#SBATCH --partition=compute
+#SBATCH --ntasks-per-node=1
+#SBATCH --cpus-per-task=32
+#SBATCH --time=24:00:00
+#SBATCH --partition=gpu
+#SBATCH --exclusive
 #SBATCH --output=slurm-%j.out
 
-# Test both AU detectors on the same frame window; defaults are a smoke test.
+# One node by default. --nodes=2 launches the same controller once per node;
+# both nodes must see the same checkout, image, inputs, and output filesystem.
 set -euo pipefail
-
 : "${DATA_ROOT:?Set DATA_ROOT to the participant face-video root}"
-CONTAINER_IMAGE="${CONTAINER_IMAGE:-GLARE-py-feat-extractor.sif}"
-DEVICE="${DEVICE:-cpu}"
-BATCH_SIZE="${BATCH_SIZE:-8}"
-TEST_START_FRAME="${TEST_START_FRAME:-0}"
-TEST_DURATION_FRAMES="${TEST_DURATION_FRAMES:-60}"
-apptainer_options=(--cleanenv)
-case "${DEVICE}" in
-    cpu) ;;
-    cuda) apptainer_options+=(--nv) ;;
-    *) printf 'DEVICE must be cpu or cuda\n' >&2; exit 2 ;;
-esac
-
-# Resolve local image paths before creating outputs or running GPU diagnostics.
-if [[ "${CONTAINER_IMAGE}" != /* ]]; then
-    CONTAINER_IMAGE="${PWD}/${CONTAINER_IMAGE}"
-fi
+CONTAINER_IMAGE="${CONTAINER_IMAGE:-${PWD}/GLARE-py-feat-extractor.sif}"
+OUTPUT_ROOT="${OUTPUT_ROOT:-${PWD}/exports/full-${SLURM_JOB_ID}}"
+WORKERS_PER_NODE="${WORKERS_PER_NODE:-4}"
+THREADS_PER_WORKER="${THREADS_PER_WORKER:-8}"
+if [[ "${CONTAINER_IMAGE}" != /* ]]; then CONTAINER_IMAGE="${PWD}/${CONTAINER_IMAGE}"; fi
+if [[ "${OUTPUT_ROOT}" != /* ]]; then OUTPUT_ROOT="${PWD}/${OUTPUT_ROOT}"; fi
 if [[ ! -f "${CONTAINER_IMAGE}" || ! -r "${CONTAINER_IMAGE}" ]]; then
     printf 'Cannot read container image: %s\n' "${CONTAINER_IMAGE}" >&2
-    printf 'Set CONTAINER_IMAGE to the full path of the rebuilt CUDA 12.8 SIF.\n' >&2
     exit 2
 fi
-
-# A sequential benchmark can give each trial its own folder within one job.
-output_folder="${OUTPUT_FOLDER:-${PWD}/exports/test-300-${SLURM_JOB_ID}}"
-mkdir -p "${PWD}/exports"
-# Refuse to reuse an output folder: this job must perform real inference.
-mkdir "${output_folder}"
-
-# Limit native thread pools to the requested CPUs before importing PyTorch.
-# Nyx does not enforce core binding; these limits do not claim CPU affinity.
-export APPTAINERENV_OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
-export APPTAINERENV_MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
-export APPTAINERENV_OPENBLAS_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
-export APPTAINERENV_NUMEXPR_NUM_THREADS="${SLURM_CPUS_PER_TASK}"
-
-printf 'Image: %s\nDevice: %s\nOutput: %s\n' "${CONTAINER_IMAGE}" "${DEVICE}" "${output_folder}"
-printf 'Batch size: %s\nStart frame: %s\nFrame count: %s\n' \
-    "${BATCH_SIZE}" "${TEST_START_FRAME}" "${TEST_DURATION_FRAMES}"
-if [[ "${DEVICE}" == cuda ]]; then
-    # Inspect the host driver and verify an actual CUDA kernel in the image.
-    srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" nvidia-smi
-    srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
-        apptainer exec "${apptainer_options[@]}" "${CONTAINER_IMAGE}" \
-        /app/.venv/bin/python -c '
-import torch
-print("PyTorch:", torch.__version__, "CUDA build:", torch.version.cuda, flush=True)
-print("CUDA available:", torch.cuda.is_available(), flush=True)
-print("GPU:", torch.cuda.get_device_properties(0), flush=True)
-value = torch.ones(1, device="cuda") + 1
-torch.cuda.synchronize()
-print("CUDA kernel result:", value.item(), flush=True)
-'
+if [[ ! "${WORKERS_PER_NODE}" =~ ^[1-9][0-9]*$ || ! "${THREADS_PER_WORKER}" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'Worker and thread counts must be positive integers.\n' >&2
+    exit 2
 fi
+if (( WORKERS_PER_NODE * THREADS_PER_WORKER > SLURM_CPUS_PER_TASK )); then
+    printf 'Worker thread limits exceed the CPU allocation per node.\n' >&2
+    exit 2
+fi
+export CONTAINER_IMAGE OUTPUT_ROOT WORKERS_PER_NODE THREADS_PER_WORKER
 
-time srun --ntasks=1 --cpus-per-task="${SLURM_CPUS_PER_TASK}" \
-    apptainer exec "${apptainer_options[@]}" \
-    --bind "${PWD}:/workspace:ro" \
-    --bind "${DATA_ROOT}:/data:ro" \
-    --bind "${output_folder}:/exports" \
-    "${CONTAINER_IMAGE}" \
-    /app/.venv/bin/python /workspace/extract_action_units.py \
-    --data-folder /data/300 --output-folder /exports \
-    --outputs v1 v2 --device "${DEVICE}" --batch-size "${BATCH_SIZE}" \
-    --test-start-frame "${TEST_START_FRAME}" \
-    --test-duration-frames "${TEST_DURATION_FRAMES}"
+if [[ "${1:-}" != --node ]]; then
+    mkdir -p "${PWD}/exports"
+    if [[ "${RESUME:-0}" == 1 ]]; then
+        test -d "${OUTPUT_ROOT}"
+    else
+        mkdir "${OUTPUT_ROOT}"
+    fi
+    printf 'Image and SHA-256:\n'
+    sha256sum "${CONTAINER_IMAGE}"
+    exec srun --ntasks="${SLURM_JOB_NUM_NODES}" --ntasks-per-node=1 \
+        --cpus-per-task="${SLURM_CPUS_PER_TASK}" --kill-on-bad-exit=1 \
+        bash "${PWD}/run.sh" --node "$@"
+fi
+shift
+
+# Each Slurm task gets its node index here, before entering the clean image.
+unset APPTAINERENV_CUDA_VISIBLE_DEVICES
+export APPTAINERENV_OMP_NUM_THREADS="${THREADS_PER_WORKER}"
+export APPTAINERENV_MKL_NUM_THREADS="${THREADS_PER_WORKER}"
+export APPTAINERENV_OPENBLAS_NUM_THREADS="${THREADS_PER_WORKER}"
+export APPTAINERENV_NUMEXPR_NUM_THREADS="${THREADS_PER_WORKER}"
+export APPTAINERENV_SLURM_JOB_ID="${SLURM_JOB_ID}"
+export APPTAINERENV_SLURM_CPUS_PER_TASK="${SLURM_CPUS_PER_TASK}"
+if [[ "${RESUME:-0}" == 1 ]]; then set -- --resume "$@"; fi
+nvidia-smi
+exec apptainer exec --cleanenv --nv \
+    --bind "${PWD}:/workspace:ro" --bind "${DATA_ROOT}:/data:ro" \
+    --bind "${OUTPUT_ROOT}:/exports" "${CONTAINER_IMAGE}" \
+    /app/.venv/bin/python /workspace/extract_parallel.py run \
+    --data-folder /data --output-folder /exports \
+    --workers "${WORKERS_PER_NODE}" --threads "${THREADS_PER_WORKER}" \
+    --node-index "${SLURM_NODEID}" --node-count "${SLURM_JOB_NUM_NODES}" \
+    --batch-size 16 --expected-participants 24 "$@"
