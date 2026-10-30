@@ -10,6 +10,8 @@
 
 # Benchmarked one-node settings; keep all frames and both detectors.
 set -euo pipefail
+# Report shell failures even when extraction has not started or stdout is redirected.
+trap 'status=$?; printf "ERROR: %s:%s: %s (exit %s)\n" "$0" "$LINENO" "$BASH_COMMAND" "$status" >&2; exit "$status"' ERR
 WORKERS=4
 THREADS=8
 BATCH_SIZE=16
@@ -22,7 +24,16 @@ LOG_ROOT="${PWD}/logs/pyfeat-${SLURM_JOB_ID}"
 for name in DATA_ROOT OUTPUT_ROOT CONTAINER_IMAGE; do
     if [[ "${!name}" != /* ]]; then printf -v "$name" '%s/%s' "$PWD" "${!name}"; fi
 done
-[[ -d "$DATA_ROOT" && -r "$CONTAINER_IMAGE" ]]
+printf 'Job %s on %s\nInput: %s\nOutput: %s\nImage: %s\n' \
+    "$SLURM_JOB_ID" "${HOSTNAME:-unknown}" "$DATA_ROOT" "$OUTPUT_ROOT" "$CONTAINER_IMAGE"
+if [[ ! -d "$DATA_ROOT" ]]; then
+    printf 'ERROR: Input directory does not exist or is inaccessible: %s\n' "$DATA_ROOT" >&2
+    exit 2
+fi
+if [[ ! -f "$CONTAINER_IMAGE" || ! -r "$CONTAINER_IMAGE" ]]; then
+    printf 'ERROR: Container image is missing or unreadable: %s\n' "$CONTAINER_IMAGE" >&2
+    exit 2
+fi
 [[ "${SLURM_JOB_NUM_NODES:-1}" == 1 ]]
 (( WORKERS * THREADS <= SLURM_CPUS_PER_TASK ))
 mkdir -p "$(dirname "$OUTPUT_ROOT")" "$(dirname "$LOG_ROOT")"
