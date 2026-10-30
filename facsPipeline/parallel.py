@@ -1,7 +1,6 @@
 """GPU-isolated participant workers shared by production and benchmarks."""
 
 from concurrent.futures import as_completed, ThreadPoolExecutor
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -60,10 +59,6 @@ def extractVideo(args):
             extractorProvenance=provenance,
             testDurationFrames=args.frames or None,
             streamTest=args.frames > 0,
-            # A manifest is the completion marker. Resume may regenerate an
-            # interrupted write, but never overwrite a completed/conflicting bundle.
-            overwrite=(getattr(args, "resume", False) and
-                       not (bundleFolder / "manifest.json").exists()),
         )
         durations[detector] = time.perf_counter() - started
         reused[detector] = bool(manifest.get("reused", False))
@@ -79,11 +74,11 @@ def extractVideo(args):
         "peak_host_memory_bytes": int(
             usage.ru_maxrss * (1 if sys.platform == "darwin" else 1024)
         ),
-    }, args.output_folder / args.participant / "worker.json")
+    }, (getattr(args, "metrics_folder", None) or args.output_folder) / (args.participant + ".json"))
 
 
 def runVideo(video, folder, gpu, batchSize, threads, frames=2000,
-             metadataFolder=None, resume=False, requireRelease=False, expectedSource=None):
+             metadataFolder=None, requireRelease=False, expectedSource=None):
     """Run one participant in a fresh interpreter and return elapsed metrics."""
     environment = os.environ.copy()
     environment["CUDA_VISIBLE_DEVICES"] = str(gpu)
@@ -97,34 +92,23 @@ def runVideo(video, folder, gpu, batchSize, threads, frames=2000,
         "--batch-size", str(batchSize),
         "--frames", str(frames),
     ]
-    if resume:
-        command.append("--resume")
     if requireRelease:
         command.append("--require-release")
     if expectedSource:
         command.extend(["--expected-source", expectedSource])
     started = time.perf_counter()
     logFolder = metadataFolder or folder
-    # Lock files stay in place so all jobs/nodes lock the same inode. The lock
-    # is inherited by the worker, so a controller crash cannot unlock an output
-    # that its still-running child is writing. Both processes must close it.
-    lockFolder = folder / "run_metadata" / "locks"
-    lockFolder.mkdir(parents=True, exist_ok=True)
-    with (lockFolder / f"{video.participantId}.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with (logFolder / f"{video.participantId}.log").open("w") as log:
-            subprocess.run(command, env=environment, stdout=log,
-                           stderr=subprocess.STDOUT, check=True,
-                           pass_fds=(lock.fileno(),))
-    metrics = json.loads(
-        (folder / video.participantId / "worker.json").read_text()
-    )
+    command.extend(["--metrics-folder", str(logFolder)])
+    with (logFolder / f"{video.participantId}.log").open("w") as log:
+        subprocess.run(command, env=environment, stdout=log,
+                       stderr=subprocess.STDOUT, check=True)
+    metrics = json.loads((logFolder / (video.participantId + ".json")).read_text())
     metrics["wall_seconds"] = time.perf_counter() - started
     return metrics
 
 
 def runPhase(videos, folder, workers, batchSize, threads, frames=2000,
-             metadataFolder=None, resume=False, requireRelease=False, expectedSource=None):
+             metadataFolder=None, requireRelease=False, expectedSource=None):
     """Time the same video workload with bounded workers and unique GPUs.
 
     Save per-video metrics and one-second GPU utilization/memory samples.
@@ -135,7 +119,7 @@ def runPhase(videos, folder, workers, batchSize, threads, frames=2000,
         metadataFolder = folder
     else:
         folder.mkdir(parents=True, exist_ok=True)
-        metadataFolder.mkdir(parents=True)
+        metadataFolder.mkdir(parents=True, exist_ok=True)
     availableGpus = queue.Queue()
     for gpu in range(workers):
         availableGpus.put(gpu)
@@ -145,7 +129,7 @@ def runPhase(videos, folder, workers, batchSize, threads, frames=2000,
         gpu = availableGpus.get()
         try:
             return runVideo(video, folder, gpu, batchSize, threads, frames,
-                            metadataFolder=metadataFolder, resume=resume,
+                            metadataFolder=metadataFolder,
                             requireRelease=requireRelease, expectedSource=expectedSource)
         finally:
             availableGpus.put(gpu)

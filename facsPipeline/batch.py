@@ -163,7 +163,6 @@ def extractDataFolder(
     batchSize=8,
     faceDetectionThreshold=0.95,
     progress=True,
-    overwrite=False,
     testStartFrame=0,
     testDurationFrames=None,
     requireRelease=False,
@@ -201,6 +200,10 @@ def extractDataFolder(
 
     participantVideos = discoverParticipantVideos(dataFolder, recursive=recursive)
     outputFolder = Path(outputFolder).resolve()
+    if any((outputFolder / video.participantId / f"py-feat-{detector}" / name).exists()
+           for video in participantVideos for detector in outputs
+           for name in ("action_units.csv", "qc.json", "manifest.json")):
+        raise FileExistsError("Measurement outputs already exist; use a new output folder")
     inputHashes = {}
     results = []
 
@@ -240,7 +243,6 @@ def extractDataFolder(
                 batchSize=batchSize,
                 faceDetectionThreshold=faceDetectionThreshold,
                 progress=progress,
-                overwrite=overwrite,
                 testStartFrame=testStartFrame,
                 testDurationFrames=testDurationFrames,
                 detectorProvider=detectorProvider,

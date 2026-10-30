@@ -2,7 +2,6 @@
 
 import importlib
 import importlib.metadata
-import json
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -50,41 +49,6 @@ def packageVersion(packageName):
         return importlib.metadata.version(packageName)
     except importlib.metadata.PackageNotFoundError:
         return None
-
-
-def matchingExport(outputFolder, inputIdentity, extractionConfig):
-    """Return a verified matching AU manifest, or ``None`` when incompatible."""
-    files = [manifestFile, actionUnitsFile, qcFile]
-    if not all((outputFolder / file).is_file() for file in files):
-        return None
-
-    try:
-        manifest = json.loads((outputFolder / manifestFile).read_text(encoding="utf-8"))
-        qc = json.loads((outputFolder / qcFile).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(manifest, dict) or not isinstance(qc, dict):
-        return None
-
-    matches = (
-        manifest.get("export_schema_version") == exportSchemaVersion
-        and manifest.get("extractor_version") == __version__
-        and manifest.get("input_video_identity") == inputIdentity
-        and manifest.get("extraction_config") == extractionConfig
-        and isinstance(qc.get("sampled_frame_count"), int)
-    )
-    if not matches:
-        return None
-    try:
-        if (
-            manifest.get("action_units_sha256")
-            != sha256File(outputFolder / actionUnitsFile)
-            or manifest.get("qc_sha256") != sha256File(outputFolder / qcFile)
-        ):
-            return None
-    except OSError:
-        return None
-    return manifest
 
 
 def _loadTestFrames(
@@ -183,7 +147,6 @@ def extractBundle(
     batchSize=8,
     faceDetectionThreshold=0.95,
     progress=True,
-    overwrite=False,
     testStartFrame=0,
     testDurationFrames=None,
     detectorProvider=None,
@@ -191,7 +154,7 @@ def extractBundle(
     extractorProvenance=None,
     streamTest=False,
 ):
-    """Create or reuse one validated AU CSV, QC, and manifest bundle.
+    """Create one validated AU CSV, QC, and manifest bundle.
 
     ``inputVideo`` supplies frames, ``outputFolder`` receives artifacts, and
     detector/device/batch parameters fully describe extraction. Short-test
@@ -253,17 +216,8 @@ def extractBundle(
             else "not_computed_for_short_test"
         ),
     }
-    manifest = matchingExport(outputFolder, inputIdentity, extractionConfig)
-    if manifest and not overwrite:
-        manifest["reused"] = True
-        return manifest
-
-    outputFiles = [manifestFile, actionUnitsFile, qcFile]
-    if not overwrite and any((outputFolder / file).exists() for file in outputFiles):
-        raise FileExistsError(
-            f"Output exists but does not match this extraction: {outputFolder}. "
-            "Use overwrite=True to replace it."
-        )
+    if any((outputFolder / name).exists() for name in (manifestFile, actionUnitsFile, qcFile)):
+        raise FileExistsError(f"Export already exists: {outputFolder}. Use a new output folder.")
 
     if detectorProvider is None:
         if progress:
@@ -334,6 +288,7 @@ def extractBundle(
     writeJsonAtomic(qc, outputFolder / qcFile)
 
     manifest = {
+        "participant_id": outputFolder.parent.name,
         "export_schema_version": exportSchemaVersion,
         "export_id": f"pyfeat-{detectorName}",
         "extractor": "glare-py-feat-extractor",

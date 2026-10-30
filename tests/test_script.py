@@ -28,13 +28,12 @@ class ScriptArgumentTests(unittest.TestCase):
         self.assertEqual(args.output_folder, Path("exports"))
         self.assertEqual(tuple(args.outputs), ("v1", "v2"))
         self.assertFalse(args.recursive)
-        self.assertFalse(args.overwrite)
         self.assertFalse(args.require_release)
         self.assertIsNone(args.test_duration_frames)
         self.assertEqual(args.test_start_frame, 0)
 
     def test_allows_selected_outputs_and_test_frame_bounds(self):
-        """Explicit output, frame bounds, overwrite, and release flags parse."""
+        """Explicit output, frame bounds and release flags parse."""
         args = buildParser().parse_args(
             [
                 "--data-folder",
@@ -49,14 +48,12 @@ class ScriptArgumentTests(unittest.TestCase):
                 "300",
                 "--test-start-frame",
                 "120",
-                "--overwrite",
                 "--require-release",
             ]
         )
 
         self.assertEqual(args.outputs, ["v1", "v2"])
         self.assertTrue(args.recursive)
-        self.assertTrue(args.overwrite)
         self.assertTrue(args.require_release)
         self.assertEqual(args.test_duration_frames, 300)
         self.assertEqual(args.test_start_frame, 120)

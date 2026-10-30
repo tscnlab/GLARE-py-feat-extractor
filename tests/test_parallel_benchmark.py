@@ -51,7 +51,7 @@ class WorkerTests(unittest.TestCase):
 
             def fakeRun(command, **options):
                 """Return a worker report without starting CUDA inference."""
-                writeJsonAtomic({"participant": "300"}, root / "300" / "worker.json")
+                writeJsonAtomic({"participant": "300"}, root / "300.json")
 
             with patch.object(parallel.subprocess, "run", side_effect=fakeRun) as run:
                 parallel.runVideo(video, root, 3, 16, 8)
@@ -69,15 +69,11 @@ class WorkerTests(unittest.TestCase):
         """Both detectors share a full-source hash or receive streaming bounds."""
         import torch
 
-        for frames, resume in ((0, False), (2000, False), (0, True)):
-            with self.subTest(frames=frames, resume=resume), tempfile.TemporaryDirectory() as temporary:
+        for frames in (0, 2000):
+            with self.subTest(frames=frames), tempfile.TemporaryDirectory() as temporary:
                 args = argparse.Namespace(video=Path(temporary) / "recording.avi",
                                           participant="300", output_folder=Path(temporary),
-                                          batch_size=16, frames=frames, resume=resume)
-                if resume:
-                    completed = Path(temporary) / "300/py-feat-v1/manifest.json"
-                    completed.parent.mkdir(parents=True)
-                    completed.touch()
+                                          batch_size=16, frames=frames)
                 with (
                     patch("facsPipeline.extraction.extractBundle", return_value={"reused": False}) as extract,
                     patch.object(parallel, "sha256File", return_value="source-hash") as digest,
@@ -102,8 +98,8 @@ class WorkerTests(unittest.TestCase):
                     self.assertEqual(call.kwargs["device"], "cuda")
                     self.assertEqual(call.kwargs["testDurationFrames"], frames or None)
                     self.assertEqual(call.kwargs["streamTest"], bool(frames))
-                    self.assertEqual(call.kwargs["overwrite"], resume and call.kwargs["detectorName"] == "v2")
-                self.assertTrue((Path(temporary) / "300" / "worker.json").is_file())
+                    self.assertNotIn("overwrite", call.kwargs)
+                self.assertTrue((Path(temporary) / "300.json").is_file())
 
 
 class BundleComparisonTests(unittest.TestCase):

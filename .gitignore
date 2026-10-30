@@ -14,3 +14,5 @@ slurm-*.err
 
 # Convenience HTML rendering; Rmd, Markdown, and input tables are versioned.
 docs/benchmarks.html
+
+logs/

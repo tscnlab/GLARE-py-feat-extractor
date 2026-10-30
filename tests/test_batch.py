@@ -194,7 +194,7 @@ class BatchExtractionTests(unittest.TestCase):
             with (
                 patch(
                     "facsPipeline.batch._extractBundle",
-                    return_value={"reused": True},
+                    return_value={"reused": False},
                 ) as extractBundle,
                 patch(
                     "facsPipeline.batch._detectorProvider",
@@ -211,7 +211,7 @@ class BatchExtractionTests(unittest.TestCase):
             self.assertEqual(extractBundle.call_count, 1)
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0]["detector"], "v2")
-            self.assertTrue(results[0]["reused"])
+            self.assertFalse(results[0]["reused"])
 
     def test_rejects_non_au_outputs_before_discovery(self):
         """Removed timestamp and invalid selections fail before any I/O."""

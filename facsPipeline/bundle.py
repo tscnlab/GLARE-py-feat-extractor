@@ -178,7 +178,7 @@ def writeJsonAtomic(value, path):
     temporaryPath = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         temporaryPath.write_text(
-            json.dumps(value, indent=2, sort_keys=True),
+            json.dumps(value, indent=2, sort_keys=True, allow_nan=False),
             encoding="utf-8",
         )
         os.replace(temporaryPath, path)

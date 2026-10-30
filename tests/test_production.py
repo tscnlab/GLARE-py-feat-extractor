@@ -1,7 +1,6 @@
-"""Check production partitioning, allocation guards, and safe worker reuse."""
+"""Check the one-node production launcher, allocation guards and fresh outputs."""
 
 import argparse
-import fcntl
 import os
 import json
 from pathlib import Path
@@ -17,7 +16,7 @@ from facsPipeline import parallel
 
 
 class ProductionTests(unittest.TestCase):
-    """Verify all inputs are scheduled once across modular node assignments."""
+    """Verify complete one-node scheduling and refusal of existing outputs."""
 
     def makeVideos(self, root, count=24):
         """Create ordered source fixtures with varying sizes and return their IDs."""
@@ -29,20 +28,6 @@ class ProductionTests(unittest.TestCase):
             video.write_bytes(b"x" * (index + 1))
             videos.append(ParticipantVideo(participant, video))
         return videos
-
-    def test_one_and_two_node_partitions_cover_each_video_once(self):
-        """Switching node count changes assignments without duplication or omissions."""
-        with tempfile.TemporaryDirectory() as temporary:
-            videos = self.makeVideos(Path(temporary))
-            single = production.partitionVideos(videos)
-            left = production.partitionVideos(videos, 0, 2)
-            right = production.partitionVideos(videos, 1, 2)
-        self.assertEqual(len(single), 24)
-        self.assertFalse(set(left).intersection(right))
-        self.assertEqual(set(left + right), set(videos))
-        self.assertEqual(single[0].participantId, "323")
-        with self.assertRaises(ValueError):
-            production.partitionVideos([], 2, 2)
 
     def test_production_runs_one_full_phase_on_all_participants(self):
         """Production omits the sequential baseline and forwards the frozen source ID."""
@@ -93,69 +78,60 @@ class ProductionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "checkout changed"):
                 parallel.extractVideo(argparse.Namespace(expected_source="git:old"))
 
-    def test_participant_lock_rejects_concurrent_writer(self):
-        """Two controllers cannot process the same participant output simultaneously."""
+    def test_existing_participant_is_refused_before_workers(self):
+        """A production rerun cannot overwrite or reuse measurements."""
+        import torch
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            locks = root / "run_metadata/locks"
-            locks.mkdir(parents=True)
-            with (locks / "300.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                with self.assertRaises(BlockingIOError):
-                    parallel.runVideo(ParticipantVideo("300", root / "recording.avi"),
-                                      root, 0, 16, 8, 0)
+            self.makeVideos(root / "data", 1)
+            (root / "out/300").mkdir(parents=True)
+            with patch.object(production, "getExtractorProvenance", return_value={"working_tree_dirty": False}), \
+                    patch.object(torch.cuda, "device_count", return_value=4), \
+                    patch.object(production, "runPhase") as phase:
+                with self.assertRaises(FileExistsError):
+                    production.main(["run", "--data-folder", str(root / "data"), "--output-folder", str(root / "out")])
+            phase.assert_not_called()
 
-    def test_submission_launches_one_controller_per_node_and_forwards_resume(self):
-        """Exercise the actual shell launcher with two simulated Slurm nodes."""
+
+class ShellLauncherTests(unittest.TestCase):
+    """Check the actual production shell command without a cluster or GPU."""
+
+    def test_single_node_submission_keeps_logs_outside_publication_tree(self):
+        """The launcher records its command, binds separate logs and refuses a rerun."""
         script = Path(__file__).resolve().parents[1] / "run.sh"
-        with tempfile.TemporaryDirectory(prefix="production paths ") as temporary:
-            root = Path(temporary).resolve()
+        with tempfile.TemporaryDirectory(prefix="pyfeat paths ") as temporary:
+            root = Path(temporary)
             (root / "run.sh").symlink_to(script)
+            (root / "data").mkdir()
             (root / "GLARE-py-feat-extractor.sif").touch()
-            commands = {
+            executables = {
                 "srun": f'''#!{sys.executable}
-import os, subprocess, sys
-command = sys.argv[sys.argv.index("bash"):]
-for node in range(int(os.environ["SLURM_JOB_NUM_NODES"])):
-    subprocess.run(command, env=dict(os.environ, SLURM_NODEID=str(node)), check=True)
+import json,os,sys
+from pathlib import Path
+Path(os.environ['CALL_LOG']).write_text(json.dumps(sys.argv[1:]))
 ''',
-                "apptainer": f'''#!{sys.executable}
-import json, os, sys
-with open(os.environ["CALL_LOG"], "a") as handle:
-    handle.write(json.dumps({{"args": sys.argv[1:], "gpu_limit": os.environ.get("APPTAINERENV_CUDA_VISIBLE_DEVICES"), "threads": os.environ["APPTAINERENV_OMP_NUM_THREADS"]}}) + "\\n")
-''',
-                "nvidia-smi": "#!/bin/sh\nexit 0\n",
-                "sha256sum": "#!/bin/sh\nprintf 'image hash fixture\\n'\n",
+                "sha256sum": '#!/bin/sh\nprintf "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  image\\n"\n',
+                "nvidia-smi": '#!/bin/sh\nexit 0\n',
             }
-            for name, content in commands.items():
+            for name, content in executables.items():
                 executable = root / name
                 executable.write_text(content)
                 executable.chmod(0o755)
-            environment = dict(os.environ, PATH=f"{root}:" + os.environ["PATH"],
-                               DATA_ROOT=str(root), SLURM_JOB_ID="12345",
-                               SLURM_CPUS_PER_TASK="32", SLURM_JOB_NUM_NODES="2",
-                               CALL_LOG=str(root / "calls.jsonl"),
-                               APPTAINERENV_CUDA_VISIBLE_DEVICES="0")
-            completed = subprocess.run(["bash", str(script)], cwd=root, env=environment,
-                                       capture_output=True, text=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
-            self.assertEqual(len(calls), 2)
-            for node, call in enumerate(calls):
-                args = call["args"]
-                self.assertEqual(args[args.index("--node-index") + 1], str(node))
-                self.assertEqual(args[args.index("--node-count") + 1], "2")
-                self.assertEqual(args[args.index("--expected-participants") + 1], "24")
-                self.assertIsNone(call["gpu_limit"])
-                self.assertEqual(call["threads"], "8")
-                self.assertNotIn("--resume", args)
-            environment.update(RESUME="1", SLURM_JOB_ID="12346",
-                               OUTPUT_ROOT=str(root / "exports/full-12345"))
-            completed = subprocess.run(["bash", str(script)], cwd=root, env=environment,
-                                       capture_output=True, text=True)
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            calls = [json.loads(line) for line in (root / "calls.jsonl").read_text().splitlines()]
-            self.assertTrue(all("--resume" in call["args"] for call in calls[2:]))
+            environment = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                           "DATA_ROOT": str(root / "data"), "OUTPUT_ROOT": str(root / "out"),
+                           "SLURM_JOB_ID": "123", "SLURM_CPUS_PER_TASK": "32", "SLURM_JOB_NUM_NODES": "1",
+                           "CALL_LOG": str(root / "call.json")}
+            result = subprocess.run(["bash", str(script)], cwd=root, env=environment, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = json.loads((root / "call.json").read_text())
+            for flag, value in (("--workers", "4"), ("--threads", "8"), ("--batch-size", "16"),
+                                ("--expected-participants", "24"), ("--log-folder", "/logs")):
+                self.assertEqual(args[args.index(flag) + 1], value)
+            self.assertIn(str((root / "logs/pyfeat-123").resolve()) + ":/logs", args)
+            self.assertTrue((root / "logs/pyfeat-123/command.txt").exists())
+            self.assertFalse(list((root / "out").iterdir()))
+            again = subprocess.run(["bash", str(script)], cwd=root, env=environment, capture_output=True, text=True)
+            self.assertNotEqual(again.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -122,7 +122,6 @@ def buildParser():
         default=0,
         help="Zero-based source frame where a short test starts (default: 0).",
     )
-    parser.add_argument("--overwrite", action="store_true")
     parser.add_argument(
         "--require-release",
         action="store_true",
@@ -148,13 +147,12 @@ def main(arguments=None):
         batchSize=args.batch_size,
         faceDetectionThreshold=args.face_detection_threshold,
         progress=not args.no_progress,
-        overwrite=args.overwrite,
         testDurationFrames=args.test_duration_frames,
         testStartFrame=args.test_start_frame,
         requireRelease=args.require_release,
         outputs=args.outputs,
     )
-    print(json.dumps({"exports": results}, indent=2))
+    print(json.dumps({"command": [sys.executable, *sys.argv], "exports": results}, indent=2))
     return results
 
 
