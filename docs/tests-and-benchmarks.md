@@ -117,19 +117,62 @@ update targets those complete source hashes: ignore the source edit list;
 remux unrotated eye1 losslessly and keep eye0's existing rotation/encoding.
 A small synthetic MP4 test reproduces the defect and verifies pixel-identical
 recovery. Bounded original-file tail remuxes preserved the terminal JPEG payload
-hashes for both affected sources. Complete post-change inference is intentionally
-left for the final production run; unexpected row-count mismatches still fail.
+hashes for both affected sources. The complete candidate run below recovered both terminal rows; unexpected
+row-count mismatches still fail.
 
 **Production:** both eyes/models, existing eye0 180° rotation and CRF-20 H.264
 preparation, batch 8, cutoff 0.3 (strict `>` and six points), four separate GPU
 caches/workers, eight threads each, seed 20261022. Retain 32 CPUs/128 GiB/48 h.
 No new model, fitting algorithm or corruption repair is introduced.
 
+## Pre-release cohort audit: jobs 1148510 / 1148511 / 1148507
+
+All three candidate runs completed for the same 24 participants. A full payload
+check of local export copies verified 360 scientific-file SHA-256 values against
+manifests, frame indices, shared timing and structural QC. This did not finish
+an independent checksum reread of the slower dataset-volume copies.
+
+| Exporter/job | Observed result | Elapsed |
+| --- | --- | --- |
+| Timestamps / 1148510 | 2,074,610 frame rows; zero OCR rejects, 89 recovered readings; 30 on/off cycles per participant | 4 h 23 min |
+| Pyfeat / 1148511 | 48 bundles, 2,074,610 rows per detector; all source/frame grids match timestamps; 5,654 missing-face rows retained per detector | 13 h 39 min |
+| Pylids / 1148507 | 96 numeric-only bundles; 16,613,543 eye-frame rows per feature; native timing/counts match; 314/eye1 has 340,109 frames and 322/eye0 has 197,038 | Not independently summarised |
+
+Settings were the production settings above. Pylids structural valid-fit coverage
+was 94.59% for eyelids and 79.47% for pupils overall; individual bundles fell to
+47.11% and 52.29%, respectively. This is coverage, not anatomical validation.
+Poorly conditioned eyelid polynomial-fit warnings remain a known limitation.
+
+Targeted inspection of job 1148507's additional eye1 decoder-warning windows
+confirmed 16 more damaged original JPEG packets, independently of inference:
+
+| Participant/eye | Exact zero-based source frames |
+| --- | --- |
+| 311/eye1 | 9798, 140412 |
+| 314/eye1 | 10791, 11774, 18626, 43373, 63877, 118347, 145360, 291973, 337991 |
+| 319/eye1 | 6730 |
+| 324/eye1 | 9739, 23945, 84246, 138963 |
+
+The existing `benchmarks/inspect_decoder_warnings.py` scanned 2,115 packets in
+bounded windows around logged progress counters. Packet PTS was aligned to
+native eye timestamps within 50 microseconds; OpenCV 4.11.0's FFmpeg decoder
+reproduced errors on all 16 exact packets, with libjpeg also reporting corrupt
+JPEG markers on eight. File sizes/frame counts matched export metadata; these
+four complete source videos were not rehashed on the network volume. The flags
+use full source identities recorded in the candidate manifests, alongside the
+previous ten confirmed frames in 301/302. This is not a complete corruption scan.
+The damage's origin (recording or a later transfer) is not established. Flags
+preserve all predictions and timestamps; no repair or scientific refit is applied.
+
+Post-audit verification passed 85 Pylids tests, six Pyfeat production/launcher
+tests and three timestamp submission tests. These include command replay with
+no extra arguments and preservation of measurements around every flagged frame.
+
 ## Limits and evidence retention
 
 No new full production run or tuning campaign was performed for repository
 simplification. Unit/integration tests and bounded decoder/serialization checks
-cannot establish whole-cohort post-change scientific equivalence. Final runs
+cannot establish anatomical accuracy or bitwise repeatability. Final runs
 must verify inventory, source/output hashes, frame/timestamp coverage and QC.
 
 Original benchmark JSON/CSV, exports, Slurm logs, diagnostic images and Git

@@ -129,6 +129,11 @@ Path(os.environ['CALL_LOG']).write_text(json.dumps(sys.argv[1:]))
                 self.assertEqual(args[args.index(flag) + 1], value)
             self.assertIn(str((root / "logs/pyfeat-123").resolve()) + ":/logs", args)
             self.assertTrue((root / "logs/pyfeat-123/command.txt").exists())
+            # Replay the recorded command through a stub, including paths with spaces.
+            recorded = (root / "logs/pyfeat-123/command.txt").read_text()
+            replay = subprocess.run(["bash", "-c", 'sbatch() { printf "<%s>\n" "$@"; }; ' + recorded],
+                                    capture_output=True, text=True, check=True)
+            self.assertEqual(replay.stdout.splitlines(), ["<run.sh>"])
             self.assertFalse(list((root / "out").iterdir()))
             again = subprocess.run(["bash", str(script)], cwd=root, env=environment, capture_output=True, text=True)
             self.assertNotEqual(again.returncode, 0)
