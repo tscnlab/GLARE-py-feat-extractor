@@ -119,9 +119,12 @@ See [tests and benchmark evidence](docs/tests-and-benchmarks.md) for measured
 results, accepted differences and final settings. Existing experimental exports
 are historical evidence and are never migrated automatically.
 
+The cohort exports were produced with release v1.0.0. Release v1.0.1 adds
+the licence and citation metadata only; extraction behaviour is unchanged.
+
 For publication, commit the tested source and retain its exact commit. Package,
-Python and lockfile versions are prepared as 1.0.0; no release tag is created by
-extraction. After tagging the reviewed commit `v1.0.0`, `--require-release`
+Python and lockfile versions are prepared as 1.0.1; no release tag is created by
+extraction. After tagging the reviewed commit `v1.0.1`, `--require-release`
 (optionally appended to `sbatch run.sh`) enforces a matching clean tagged
 checkout. Record the local command yourself; cluster command/runfile records
 are saved automatically. Use `--help` for the remaining options.

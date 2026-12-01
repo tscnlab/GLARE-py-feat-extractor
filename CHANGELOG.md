@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 — 2026-12-01
+
+- Add the MIT licence and `CITATION.cff`; align package, Python and lockfile
+  versions with the `v1.0.1` tag. No extraction, model or dependency change;
+  the cohort exports produced with v1.0.0 remain valid.
+
 ## 0.4.1 — 2026-10-22
 
 - Align Python, package and lockfile versions with the corrected `v0.4.1`
