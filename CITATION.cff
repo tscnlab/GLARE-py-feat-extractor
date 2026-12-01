@@ -1,0 +1,23 @@
+cff-version: 1.2.0
+message: "Please cite the released version and exact commit recorded in your export manifest."
+title: "GLARE-py-feat-extractor"
+type: software
+version: 1.0.1
+date-released: 2026-12-01
+license: MIT
+repository-code: "https://github.com/tscnlab/GLARE-py-feat-extractor"
+authors:
+  - family-names: "Bickerstaff"
+    given-names: "Lucien"
+    orcid: "https://orcid.org/0000-0002-2683-8130"
+    affiliation: "Max Planck Institute for Biological Cybernetics; Technical University of Munich"
+abstract: "Reproducible extraction of unmodified Py-Feat facial action unit scores (v1 and v2 detectors) from infrared face videos, with export provenance."
+references:
+  - type: article
+    title: "Py-Feat: Python Facial Expression Analysis Toolbox"
+    authors:
+      - family-names: "Cheong"
+        given-names: "Jin Hyun"
+      - name: "et al."
+    year: 2023
+    doi: "10.1007/s42761-023-00191-4"

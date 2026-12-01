@@ -128,3 +128,9 @@ are saved automatically. Use `--help` for the remaining options.
 
 Reference: Cheong et al. (2023), *Py-Feat: Python Facial Expression Analysis
 Toolbox*, doi:10.1007/s42761-023-00191-4.
+
+## Licence
+
+The source code in this repository is released under the [MIT Licence](LICENSE).
+Third-party packages, container images and model weights are installed
+separately and remain under their own licences.
